@@ -1,0 +1,8 @@
+.venv/
+models/
+dist/
+dist_legs/
+build/
+build_legs/
+*.zip
+__pycache__/

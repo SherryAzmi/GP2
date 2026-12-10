@@ -4,9 +4,9 @@ using UnityEngine;
 
 /// <summary>
 /// AR check-up: the doctor wears the headset, sees the real room (passthrough) with the patient's live knee angle,
-/// a graph and a bone overlay that bends with the knee. No game. A printed QR code with the text KNEE, held or laid
-/// beside the knee, places the overlay (image anchor, where the headset supports QR tracking); otherwise hold the
-/// right trigger to move it by hand. The webcam does not tell the headset where the leg is.
+/// a graph and a bone overlay that bends with the knee. No game. After a short alignment (A on the right controller,
+/// see LegFollower) the overlay follows the leg the webcam sees. Without it, a printed QR code with the text KNEE
+/// places the overlay (where the headset supports QR tracking), or hold the right trigger to move it by hand.
 /// End with Esc, the left menu button or STOP &amp; SAVE on the PC. The angle curve is saved to the patient.
 /// Builds itself; the scene only needs the camera rig (with passthrough) and this component.
 /// </summary>
@@ -21,6 +21,8 @@ public class CheckUpSession : MonoBehaviour
     CameraPoseJoints sensor;
     TherapistMonitor monitor;
     Transform overlay, shin, rightHand;
+    Transform thighBone, hipBall, shinBone, ankleBall;
+    LegFollower follower;
     float started, highest = float.MinValue, lowest = float.MaxValue, limit = PatientRecord.DefaultSafetyLimit;
     int alerts;
     bool above, saved;
@@ -42,6 +44,10 @@ public class CheckUpSession : MonoBehaviour
         StartMarkerTracking();
         var rig = FindFirstObjectByType<OVRCameraRig>();
         if (rig) rightHand = rig.rightHandAnchor;
+        // Not started yet: it needs the head pose to place its instructions.
+        var followerObject = new GameObject("LegFollower");
+        followerObject.SetActive(false);
+        followerObject.transform.SetParent(transform, false);
         audioSource = gameObject.AddComponent<AudioSource>();
         alertClip = GeneratedAudio.Tone("SafetyAlert", new[] { 1000f, 0f, 1000f }, 0.1f, 0.4f);
 
@@ -51,6 +57,10 @@ public class CheckUpSession : MonoBehaviour
         if (forward == Vector3.zero) forward = Vector3.forward;
         overlay.SetPositionAndRotation(head.position + forward * 1.1f + Vector3.down * 0.7f,
                                        Quaternion.LookRotation(Vector3.Cross(Vector3.up, forward))); // seen from the side
+
+        follower = followerObject.AddComponent<LegFollower>(); // Awake and Start run when switched on
+        follower.Setup(sensor, rig);
+        followerObject.SetActive(true);
 
         started = Time.time;
         monitor = TherapistMonitor.Create(transform, Read, true);
@@ -69,11 +79,7 @@ public class CheckUpSession : MonoBehaviour
     {
         if (RehabInput.MenuPressed) { End(); return; }
         float a = Angle;
-        shin.localRotation = Quaternion.AngleAxis(a, Vector3.right); // 0 = straight, 90 = heel straight down
-        if (marker && marker.gameObject.activeInHierarchy) // the marker's position, kept upright
-            overlay.SetPositionAndRotation(marker.position, Quaternion.Euler(0f, marker.eulerAngles.y, 0f));
-        else if (rightHand && OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.RTouch))
-            overlay.SetPositionAndRotation(rightHand.position, Quaternion.Euler(0f, rightHand.eulerAngles.y, 0f));
+        PlaceOverlay(a);
 
         if (!monitor || sensor.TrackingLost || SessionControls.Paused) return;
         highest = Mathf.Max(highest, a);
@@ -85,6 +91,29 @@ public class CheckUpSession : MonoBehaviour
             audioSource.PlayOneShot(alertClip);
         }
         above = over;
+    }
+
+    // Aligned: on the leg the camera sees, hidden when it can't. Otherwise placed by the marker or by hand.
+    void PlaceOverlay(float kneeAngle)
+    {
+        if (follower && (follower.Aligned || follower.Aligning))
+        {
+            bool found = follower.TryGetLeg(out var hip, out var knee, out var ankle, out var normal);
+            overlay.gameObject.SetActive(found);
+            if (!found) return;
+            Vector3 beyondKnee = knee - hip, down = ankle - knee; // the overlay's thigh lies behind its forward
+            overlay.SetPositionAndRotation(knee, Quaternion.LookRotation(beyondKnee, Vector3.Cross(beyondKnee, normal)));
+            shin.rotation = Quaternion.LookRotation(down, Vector3.Cross(down, normal));
+            SetLengths(beyondKnee.magnitude, down.magnitude);
+            return;
+        }
+        overlay.gameObject.SetActive(true);
+        SetLengths(Thigh, Shin);
+        shin.localRotation = Quaternion.AngleAxis(kneeAngle, Vector3.right); // 0 = straight, 90 = heel straight down
+        if (marker && marker.gameObject.activeInHierarchy) // the marker's position, kept upright
+            overlay.SetPositionAndRotation(marker.position, Quaternion.Euler(0f, marker.eulerAngles.y, 0f));
+        else if (rightHand && follower && follower.TriggerHeld)
+            overlay.SetPositionAndRotation(rightHand.position, Quaternion.Euler(0f, rightHand.eulerAngles.y, 0f));
     }
 
     void End()
@@ -167,24 +196,40 @@ public class CheckUpSession : MonoBehaviour
     void BuildOverlay()
     {
         overlay = new GameObject("BoneOverlay").transform;
-        Bone(overlay, new Vector3(0f, 0f, -Thigh / 2f), Thigh, 0.05f);
-        Ball(overlay, new Vector3(0f, 0f, -Thigh), 0.09f); // head of the femur
-        Ball(overlay, Vector3.zero, 0.1f);                 // knee joint
+        thighBone = Bone(overlay, 0.05f);
+        hipBall = Ball(overlay, 0.09f);   // head of the femur
+        Ball(overlay, 0.1f);              // knee joint
         shin = new GameObject("Shin").transform;
         shin.SetParent(overlay, false);
-        Bone(shin, new Vector3(0f, 0f, Shin / 2f), Shin, 0.042f);
-        Ball(shin, new Vector3(0f, 0f, Shin), 0.07f);      // ankle
+        shinBone = Bone(shin, 0.042f);
+        ankleBall = Ball(shin, 0.07f);    // ankle
+        SetLengths(Thigh, Shin);
     }
 
-    static void Bone(Transform parent, Vector3 centre, float length, float width)
+    void SetLengths(float thigh, float lower)
     {
-        var part = Part(PrimitiveType.Cylinder, parent, centre);
-        part.localRotation = Quaternion.Euler(90f, 0f, 0f);
-        part.localScale = new Vector3(width, length / 2f, width);
+        thighBone.localPosition = new Vector3(0f, 0f, -thigh / 2f);
+        thighBone.localScale = new Vector3(0.05f, thigh / 2f, 0.05f);
+        hipBall.localPosition = new Vector3(0f, 0f, -thigh);
+        shinBone.localPosition = new Vector3(0f, 0f, lower / 2f);
+        shinBone.localScale = new Vector3(0.042f, lower / 2f, 0.042f);
+        ankleBall.localPosition = new Vector3(0f, 0f, lower);
     }
 
-    static void Ball(Transform parent, Vector3 centre, float size) =>
-        Part(PrimitiveType.Sphere, parent, centre).localScale = Vector3.one * size;
+    static Transform Bone(Transform parent, float width)
+    {
+        var part = Part(PrimitiveType.Cylinder, parent, Vector3.zero);
+        part.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        part.localScale = new Vector3(width, 0.2f, width);
+        return part;
+    }
+
+    static Transform Ball(Transform parent, float size)
+    {
+        var part = Part(PrimitiveType.Sphere, parent, Vector3.zero);
+        part.localScale = Vector3.one * size;
+        return part;
+    }
 
     static Transform Part(PrimitiveType type, Transform parent, Vector3 centre)
     {
@@ -192,9 +237,8 @@ public class CheckUpSession : MonoBehaviour
         Destroy(go.GetComponent<Collider>());
         go.transform.SetParent(parent, false);
         go.transform.localPosition = centre;
-        var block = new MaterialPropertyBlock();
-        block.SetColor("_BaseColor", new Color(0.93f, 0.89f, 0.76f));
-        go.GetComponent<Renderer>().SetPropertyBlock(block);
+        // A material in Resources is always built into the game; the shape's own default one shows pink there.
+        go.GetComponent<Renderer>().sharedMaterial = Resources.Load<Material>("BoneOverlay");
         return go.transform;
     }
 }

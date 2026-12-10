@@ -9,6 +9,7 @@ using UnityEngine;
 /// Receives the knee angles from the KneeTracker camera app (UDP on this PC, about 30 a second) and moves the
 /// hip / knee / ankle joint points to match, so JointAngleCalculator and the games work as they did with the simulator.
 /// Packet: {"left": 23.5, "right": 41.0} in degrees, 0 = straight; -1 means the camera can't see that leg.
+/// A seen leg also has "left_leg" / "right_leg": hip, knee, ankle positions in the picture (see LegFollower).
 /// Until the first reading arrives the simulator keeps running; after that it is switched off, and a lost leg
 /// holds its last angle with <see cref="TrackingLost"/> set.
 /// </summary>
@@ -34,9 +35,28 @@ public class CameraPoseJoints : MonoBehaviour
     public bool TrackingLost => Connected && Time.time - lastGoodTime > lostAfterSeconds;
     /// <summary>The last angle received for the followed knee, degrees.</summary>
     public float LastAngle { get; private set; }
+    /// <summary>Hip, knee and ankle of the followed leg in the camera picture, as fractions of it (y downwards).</summary>
+    public Vector2[] LegImage { get; } = new Vector2[3];
+    /// <summary>Goes up with every new leg position.</summary>
+    public int LegSerial { get; private set; }
+    /// <summary>The camera app sends where the leg is (older versions send angles only).</summary>
+    public bool SendsLegPosition => LegSerial > 0;
+    /// <summary>The leg's position in the picture is up to date.</summary>
+    public bool LegSeen => SendsLegPosition && Time.unscaledTime - lastLegTime <= lostAfterSeconds;
+    float lastLegTime;
 
     [Serializable]
     class Packet
+    {
+        public float left = -1f;
+        public float right = -1f;
+        public float[] left_leg;
+        public float[] right_leg;
+    }
+
+    // What the second headset gets: the two angles only.
+    [Serializable]
+    class Angles
     {
         public float left = -1f;
         public float right = -1f;
@@ -106,14 +126,19 @@ public class CameraPoseJoints : MonoBehaviour
             try
             {
                 byte[] data = client.Receive(ref from);
-                // Only angles from this PC are passed on (the packet holds two numbers, no patient details).
-                if (relay != null && IPAddress.IsLoopback(from.Address))
-                {
-                    using var sender = new UdpClient();
-                    sender.Send(data, data.Length, relay);
-                }
                 string text = Encoding.UTF8.GetString(data);
                 lock (latestLock) latest = text;
+                // Only angles from this PC are passed on: the leg's position in the picture stays here.
+                if (relay != null && IPAddress.IsLoopback(from.Address))
+                {
+                    try
+                    {
+                        byte[] angles = Encoding.UTF8.GetBytes(JsonUtility.ToJson(JsonUtility.FromJson<Angles>(text)));
+                        using var sender = new UdpClient();
+                        sender.Send(angles, angles.Length, relay);
+                    }
+                    catch (ArgumentException) { } // not a reading
+                }
             }
             catch (SocketException) { if (!running) return; }
             catch (ObjectDisposedException) { return; }
@@ -152,6 +177,14 @@ public class CameraPoseJoints : MonoBehaviour
         }
         lastGoodTime = Time.time;
         LastAngle = angle;
+
+        float[] leg = useLeftLeg ? packet.left_leg : packet.right_leg;
+        if (leg != null && leg.Length == 6)
+        {
+            for (int i = 0; i < 3; i++) LegImage[i] = new Vector2(leg[i * 2], leg[i * 2 + 1]);
+            lastLegTime = Time.unscaledTime;
+            LegSerial++;
+        }
 
         // Rebuild a leg with this knee angle: thigh up from the knee, shin swinging back as the knee bends.
         float rad = angle * Mathf.Deg2Rad;
