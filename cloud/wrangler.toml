@@ -5,7 +5,7 @@ compatibility_date = "2026-09-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "knee-rehab"
-database_id = "00000000-0000-0000-0000-000000000000" # replace after: wrangler d1 create knee-rehab
+database_id = "dfb58b95-71ba-4c18-8553-468259d8f9d7"
 
 [[durable_objects.bindings]]
 name = "LIVE"
