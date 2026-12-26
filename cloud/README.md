@@ -47,6 +47,7 @@ Unity gets station keys from the server itself (one computer and its spray devic
 Test the server without hardware: `node pretend-device.js http://127.0.0.1:8788 <spray key>`.
 Test the hardware without a server, Unity or a patient: `node test-splash.js`.
 It gets a spray only from its own station, and only for a patient whose settings allow it.
+During the trial one device can use the fixed `DEVICE_KEY` instead, without a station (see API.md).
 
 Rules for the real device: only on a fully healed wound with clinician approval; off at boot and on
 disconnect; maximum spray time and gap enforced on the device; ignore old messages; a physical off switch;

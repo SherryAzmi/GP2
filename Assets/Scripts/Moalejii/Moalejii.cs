@@ -853,14 +853,14 @@ public static class Moalejii
     internal static async void Live(JObject message)
     {
         Load();
-        if (!HasStation || doctor?.token == null) return;
         bool isAngle = (string)message["type"] == "angle";
+        if (doctor?.token == null || (isAngle && !HasStation)) return; // without a station the spray goes to the single device
         if (isAngle && angleOnItsWay) return; // a slow network: newer angles are better than a queue of old ones
         if (isAngle) angleOnItsWay = true;
         try
         {
             message["t"] = (long)((DateTime.UtcNow - DateTime.UnixEpoch).TotalMilliseconds + clockOffsetMs);
-            var a = await Rehab("POST", "/v1/live", message, machine.stationKey);
+            var a = await Rehab("POST", "/v1/live", message, machine?.stationKey);
             if (!a.Ok && !isAngle) Debug.LogWarning("[Moalejii] spray not sent: " + a.Message);
         }
         finally { if (isAngle) angleOnItsWay = false; }

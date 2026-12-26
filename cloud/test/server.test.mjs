@@ -293,6 +293,34 @@ const listen = (url, headers) => new Promise((ok, no) => {
 });
 const soon = () => new Promise((r) => setTimeout(r, 400));
 
+test('the single spray device with the fixed key works without a station, with the same rules', async () => {
+  const P = id(), token = doctorWith(P), device = await listen(`/live?key=${keys.DEVICE_KEY}`);
+  const splash = (more = {}, headers = {}) => post(token, '/v1/live', { type: 'splash', patient_id: P, ms: 500, t: Date.now(), ...more }, headers);
+  assert.equal((await splash()).s, 403, 'not allowed for this patient yet');
+  await post(token, `/v1/patients/${P}/settings`, settings({ spray_allowed: true }));
+  assert.equal((await splash()).s, 200);
+  assert.equal((await splash({ patient_id: pB })).s, 403);
+  assert.equal((await splash({ t: Date.now() - 4000 })).s, 400);
+  assert.equal((await splash({}, { 'X-Station-Key': 'wrong' })).s, 403);
+  assert.equal((await post(token, '/v1/live', { type: 'angle', patient_id: P, angle: 33, target: 40, limit: 100, leg: 'Left', t: Date.now() })).s, 403, 'only the spray goes there');
+  const s = (await post(token, '/v1/stations', { id: id(), name: 'Trial' })).j;
+  assert.equal((await splash({}, { 'X-Station-Key': s.send_key })).s, 200, 'a station reaches it too');
+  await soon();
+  assert.deepEqual(device.got.map((m) => m.type), ['splash', 'splash']);
+  assert.ok(!JSON.stringify(device.got).includes(P));
+  device.ws.close();
+});
+
+test('several spray devices can use one station key at the same time', async () => {
+  const P = id(), token = doctorWith(P), s = (await post(token, '/v1/stations', { id: id(), name: 'Trial' })).j;
+  const devices = [await listen(`/live?key=${s.spray_key}`), await listen(`/live?key=${s.spray_key}`), await listen(`/live?key=${s.spray_key}`)];
+  await post(token, `/v1/patients/${P}/settings`, settings({ spray_allowed: true }));
+  const r = await post(token, '/v1/live', { type: 'splash', patient_id: P, ms: 500, t: Date.now() }, { 'X-Station-Key': s.send_key });
+  assert.equal(r.j.listeners, 3);
+  await soon();
+  for (const d of devices) { assert.deepEqual(d.got.map((m) => m.type), ['splash']); d.ws.close(); }
+});
+
 test('a spray reaches only its own station, and only when the doctor allowed it', async () => {
   const P = id(), A = doctorWith(P), B = doctorWith(P);
   const one = (await post(A, '/v1/stations', { id: id(), name: 'Room 1' })).j, two = (await post(B, '/v1/stations', { id: id(), name: 'Room 2' })).j;

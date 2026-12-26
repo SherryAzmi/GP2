@@ -123,6 +123,8 @@ Sent after the session itself. A client's item is finished only when all chunks 
 - `POST /v1/live` with a device token and `X-Station-Key`: `{"type": "angle", "patient_id", "angle", "target", "limit", "leg", "t"}` (max 5 a second) or
   `{"type": "splash", "patient_id", "ms", "t"}`. `t` is Unix milliseconds; more than 3 s off is refused (`400 bad`, field `t`). `ms` is at most 2000. A splash also needs the
   patient's newest settings to have `spray_allowed: true`, otherwise `403 no_access`.
+- While `LEGACY = "on"` there is also one single spray device with the fixed `DEVICE_KEY`: it gets every splash, from any computer, and `X-Station-Key` may be
+  left out for a splash. The same checks apply. Meant for one device in a trial: turn it off before there are several rooms.
 - `GET /live` (WebSocket) with the spray key, or with `X-Station-Key` for the therapist's monitor: gets that station's messages only, without `patient_id`.
 
 ## The website's pull
