@@ -31,7 +31,7 @@ Unity gets station keys from the server itself (one computer and its spray devic
 1. Back up: `wrangler d1 export knee-rehab --remote --output backup.sql` (health data: keep it encrypted, not in this folder).
 2. Put the website's address in `MOALEJII_URL` in `wrangler.toml`. Leave `LEGACY = "on"`.
 3. `wrangler d1 migrations apply knee-rehab --remote`. It keeps the old tables.
-4. `wrangler secret put` for `PULL_KEY`, `ADMIN_KEY` and `NOTES_KEY`, then `wrangler deploy`.
+4. `node make-keys.js` (makes `PULL_KEY`, `ADMIN_KEY` and `NOTES_KEY`, keeps a copy in your user folder), then `wrangler deploy`.
 5. The website's owner changes to the new pull key; check that importing works.
 6. Update Unity, the phones, then the spray device (new address and its station's key).
 7. `LEGACY = "off"`, deploy, and `wrangler secret delete` the three old keys.
