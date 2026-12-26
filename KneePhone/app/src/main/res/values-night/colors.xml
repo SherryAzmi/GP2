@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Moalejii website's own colours (css/app.css) -->
+<resources>
+    <color name="back_from">#0D1C1F</color>
+    <color name="back_mid">#112C30</color>
+    <color name="back_to">#1F2221</color>
+    <color name="header">#990F1E21</color>
+    <color name="surface">#16292D</color>
+    <color name="surface_2">#1E3438</color>
+    <color name="surface_3">#294347</color>
+    <color name="line">#2B474B</color>
+    <color name="text">#E6F3F1</color>
+    <color name="muted">#9DB8B7</color>
+    <color name="blue">#4FC4C8</color>
+    <color name="blue_soft">#173F43</color>
+    <color name="blue_deep">#8FE0E1</color>
+    <color name="blue_fill">#4FC4C8</color>
+    <color name="on_fill">#13202A</color>
+    <color name="sage_deep">#93E6C4</color>
+    <color name="coral">#FF9A7D</color>
+    <color name="danger">#FF8794</color>
+    <color name="on_danger">#0C2226</color>
+    <color name="press">#338FE0E1</color>
+</resources>

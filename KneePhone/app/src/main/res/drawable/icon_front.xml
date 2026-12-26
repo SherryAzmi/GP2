@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.72" android:scaleY="0.72" android:translateX="17.5" android:translateY="19">
+    <path android:fillColor="#FFD9A0" android:pathData="M23.1,69.5a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFD9A0" android:pathData="M21.1,59.8a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFD9A0" android:pathData="M21.9,49.9a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFD7A0" android:pathData="M25.6,40.6a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFD2A0" android:pathData="M31.8,32.8a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFCBA0" android:pathData="M40.0,27.2a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFC49F" android:pathData="M49.5,24.1a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:fillColor="#FFBB9F" android:pathData="M59.5,24.0a2.7,2.7 0,1 0,5.4 0a2.7,2.7 0,1 0,-5.4 0z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M34,22L54,50L38,76" />
+    <path android:fillColor="#FFFFFF" android:pathData="M28,22a6,6 0,1 0,12 0a6,6 0,1 0,-12 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M45.5,50a8.5,8.5 0,1 0,17.0 0a8.5,8.5 0,1 0,-17.0 0z" />
+    <path android:fillColor="#F47B5C" android:pathData="M50,50a4,4 0,1 0,8 0a4,4 0,1 0,-8 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M32,76a6,6 0,1 0,12 0a6,6 0,1 0,-12 0z" />
+    <path android:fillColor="#FFD9A0" android:pathData="M66,70c0,-10 7,-16 16,-16c0,10 -7,16 -16,16z" />
+    <path android:strokeColor="#2FA67F" android:strokeWidth="1.6" android:strokeLineCap="round" android:pathData="M66,70l9,-9" />
+    </group>
+</vector>
