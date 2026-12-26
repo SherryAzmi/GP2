@@ -6,6 +6,7 @@ compatibility_date = "2026-09-01"
 binding = "DB"
 database_name = "knee-rehab"
 database_id = "dfb58b95-71ba-4c18-8553-468259d8f9d7"
+migrations_dir = "migrations"
 
 [[durable_objects.bindings]]
 name = "LIVE"
@@ -14,3 +15,9 @@ class_name = "LiveRoom"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LiveRoom"]
+
+[vars]
+# The website that knows which patients a device may use. Empty = nothing can be checked, so everything is refused.
+MOALEJII_URL = ""
+# "on" keeps the first version's paths and keys working until every program is updated.
+LEGACY = "on"

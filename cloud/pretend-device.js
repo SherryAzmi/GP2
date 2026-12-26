@@ -1,7 +1,7 @@
-// Stands in for the spray device on the PC. Usage: node pretend-device.js <worker url> <DEVICE_KEY>
+// Stands in for the spray device on the PC. Usage: node pretend-device.js <server address> <spray key>
 // The real device (for example an ESP32) must follow the same rules.
-const [url = 'http://127.0.0.1:8787', key] = process.argv.slice(2);
-if (!key) throw new Error('give the DEVICE_KEY');
+const [url = 'http://127.0.0.1:8788', key] = process.argv.slice(2);
+if (!key) throw new Error('give the spray key');
 
 const MAX_MS = 1500;     // never spray longer than this, whatever the message says
 const MAX_AGE_MS = 3000; // ignore late messages

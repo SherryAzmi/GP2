@@ -17,3 +17,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   safety_alerts INTEGER, balance_pauses INTEGER, pain INTEGER, settings TEXT,
   PRIMARY KEY (patient_id, date)
 );
+
+-- Knee readings from the doctor's phone app (KneePhone). Angles only: no picture or video is ever sent.
+CREATE TABLE IF NOT EXISTS readings (
+  id TEXT PRIMARY KEY,
+  patient_id TEXT NOT NULL,
+  taken_at TEXT NOT NULL,
+  leg TEXT, camera_angle INTEGER, duration_s REAL,
+  max_bend REAL, min_bend REAL, seen_percent INTEGER,
+  samples TEXT  -- [[milliseconds, degrees], ...]
+);
+CREATE INDEX IF NOT EXISTS readings_by_patient ON readings (patient_id, taken_at);
