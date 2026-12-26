@@ -76,9 +76,14 @@ public class FootballSetupPanel : MonoBehaviour
         float min = Get(minField), max = Get(maxField), hold = Get(holdField), attempt = Get(attemptField);
         float extension = Get(extensionField), tolerance = Get(toleranceField), lean = Get(leanField), rest = Get(restField);
 
+        var record = SessionConfig.Active ? SessionConfig.Patient : null;
         string problem =
             string.IsNullOrWhiteSpace(nameField.text) ? "Enter the patient's name."
             : safety < 40f || safety > 110f ? "Safety limit must be between 40 and 110 degrees."
+            // Here the limits can only become more careful; the patient's file is the place to change them.
+            : record != null && safety > record.SafetyLimit + 0.05f ? $"This patient's safety limit is {record.SafetyLimit:0}°. Raise it in the patient's profile, not here."
+            : record != null && comfort > record.comfortableMaxAngle + 0.05f ? $"This patient's comfortable max is {record.comfortableMaxAngle:0}°. Raise it in the patient's profile, not here."
+            : record != null && extension < record.extensionGoal - 0.05f ? $"This patient's straightening goal is {record.extensionGoal:0}°: the straight-leg angle can't be lower."
             : comfort < 20f || comfort > 140f ? "Comfortable max bend must be between 20 and 140 degrees."
             : kicks < 1f || kicks > 50f ? "Kicks must be between 1 and 50."
             : min < 20f || max > 100f || max < min ? "Wind-up: 20-100 %, and the highest not below the lowest."
@@ -88,6 +93,8 @@ public class FootballSetupPanel : MonoBehaviour
             : tolerance < 0f || tolerance > 15f ? "Tolerance must be between 0 and 15 degrees."
             : lean < 10f || lean > 80f ? "Lean limit must be between 10 and 80 cm."
             : rest < 0f || rest > 60f ? "Rest must be between 0 and 60 s."
+            : !SafetyRules.TryWindUp(max / 100f, comfort, safety, extension, out _)
+                ? $"No safe target: straight leg + {SafetyRules.MinKickRange:0}° is above {SafetyRules.TopTarget(comfort, safety):0}°. Lower the straight-leg angle."
             : null;
         if (problem != null)
         {
@@ -110,6 +117,11 @@ public class FootballSetupPanel : MonoBehaviour
         game.fullExtensionAngle = extension;
         game.angleTolerance = tolerance;
         game.usesSupport = support;
+        if (record != null && record.noSupport == support)
+        {
+            record.noSupport = !support; // the doctor's decision stays with the patient
+            Moalejii.SaveSettings(record, null, problem => { if (problem != null) record.noSupport = support; });
+        }
         if (support) game.maxLeanWithSupport = lean / 100f; else game.maxLean = lean / 100f;
         game.restSeconds = rest;
         if (game.cameraSensor) game.cameraSensor.useLeftLeg = leg == KickGameManager.Leg.Left;

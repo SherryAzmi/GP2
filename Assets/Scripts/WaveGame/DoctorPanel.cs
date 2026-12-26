@@ -120,13 +120,18 @@ public class DoctorPanel : MonoBehaviour
         float straightEasy = ParseFloat(straightEasyField.text), straightHard = ParseFloat(straightHardField.text);
         float hold = ParseFloat(holdField.text), maxHold = ParseFloat(maxHoldField.text);
         int.TryParse(wavesField.text, NumberStyles.Integer, c, out int waves);
-        float top = game.safetyCeilingAngle - 5f;
+        float top = game.safetyCeilingAngle - SafetyRules.LimitMargin;
+        var record = SessionConfig.Active ? SessionConfig.Patient : null;
 
         string error = null;
         if (string.IsNullOrWhiteSpace(nameField.text)) error = "Enter the patient's name.";
         else if (min < 5f) error = "Bend: easiest angle must be at least 5°.";
         else if (max <= min) error = "Bend: hardest angle must be greater than the easiest.";
         else if (max > top) error = $"Bend: hardest angle can't be above {top:0}° (safety limit).";
+        else if (record != null && movement != WaveGameManager.Movement.Straighten && max > record.comfortableMaxAngle + 0.05f)
+            error = $"Bend: this patient's comfortable max is {record.comfortableMaxAngle:0}°. Raise it in the patient's profile, not here.";
+        else if (record != null && movement != WaveGameManager.Movement.Bend && straightHard < record.extensionGoal - 0.05f)
+            error = $"Straighten: this patient's goal is {record.extensionGoal:0}°; the hardest angle can't be lower.";
         else if (straightHard < 0f) error = "Straighten: hardest angle can't be below 0° (a straight leg).";
         else if (straightEasy <= straightHard) error = "Straighten: easiest angle must be greater than the hardest.";
         else if (straightEasy > top) error = $"Straighten: easiest angle can't be above {top:0}°.";
@@ -379,7 +384,7 @@ public class DoctorPanel : MonoBehaviour
         rt.SetParent(parent, false);
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
-        var t = rt.gameObject.AddComponent<Text>();
+        var t = rt.gameObject.AddComponent<ShapedText>();
         t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         t.fontSize = fontSize;
         t.alignment = anchor;

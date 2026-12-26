@@ -29,10 +29,18 @@ public class CameraPoseJoints : MonoBehaviour
     public float thighLength = 0.42f;
     public float shinLength = 0.45f;
 
-    /// <summary>A reading has arrived at least once.</summary>
+    /// <summary>The camera app has sent something, even if it does not see this leg: the simulator is off from then on.</summary>
     public bool Connected { get; private set; }
+    /// <summary>The camera app is playing a recorded video: never a patient's measurement.</summary>
+    public bool FromVideo { get; private set; }
+    /// <summary>Angles come from a live camera, not from the simulator or a recorded video.</summary>
+    public bool IsCamera => Connected && !FromVideo;
+    [Tooltip("An angle older than this is not counted, even before the leg counts as lost")]
+    public float freshSeconds = 0.2f;
+    /// <summary>The angle is new enough to count (always true for the simulator).</summary>
+    public bool Fresh => !Connected || (legFollowed == useLeftLeg && Time.time - lastGoodTime <= freshSeconds);
     /// <summary>The camera was working but cannot see the leg right now.</summary>
-    public bool TrackingLost => Connected && Time.time - lastGoodTime > lostAfterSeconds;
+    public bool TrackingLost => Connected && (legFollowed != useLeftLeg || Time.time - lastGoodTime > lostAfterSeconds);
     /// <summary>The last angle received for the followed knee, degrees.</summary>
     public float LastAngle { get; private set; }
     /// <summary>Hip, knee and ankle of the followed leg in the camera picture, as fractions of it (y downwards).</summary>
@@ -52,14 +60,55 @@ public class CameraPoseJoints : MonoBehaviour
         public float right = -1f;
         public float[] left_leg;
         public float[] right_leg;
+        public bool video;
+        // How the camera stands, and how many pictures were taken / showed each knee since the camera app started.
+        public float camera_angle = -1f;
+        public string tracker;
+        public int frames, left_seen, right_seen;
     }
 
-    // What the second headset gets: the two angles only.
+    // What the second headset gets: the two angles, and whether they come from a recorded video.
     [Serializable]
     class Angles
     {
         public float left = -1f;
         public float right = -1f;
+        public bool video;
+    }
+
+    /// <summary>What the doctor told the camera app about where the camera stands; null when unknown.</summary>
+    public float? CameraAngle { get; private set; }
+    public string Tracker { get; private set; }
+    /// <summary>How much of the time since <see cref="StartCounting"/> the camera saw this leg while it was followed; null when unknown.</summary>
+    public float? SeenPercent(bool left)
+    {
+        int i = left ? 1 : 0;
+        return framesTaken[i] > 0 ? 100f * framesSeen[i] / framesTaken[i] : (float?)null;
+    }
+    public void StartCounting()
+    {
+        for (int i = 0; i < 2; i++) framesTaken[i] = framesSeen[i] = 0;
+    }
+    /// <summary>Off while the patient rests: only the exercise says how well the camera saw the leg.</summary>
+    public bool Counting { get; set; } = true;
+    readonly int[] framesTaken = new int[2], framesSeen = new int[2]; // right, left
+    int lastFrames = -1, lastSeen;
+    bool lastLeft;
+
+    // The camera app counts, so packets that got lost on the way change nothing.
+    void Count(Packet p)
+    {
+        int seen = useLeftLeg ? p.left_seen : p.right_seen, taken = p.frames - lastFrames;
+        bool follows = lastFrames >= 0 && lastLeft == useLeftLeg && taken > 0 && seen >= lastSeen; // not after a restart or a leg switch
+        if (follows && Counting && !SessionControls.Paused)
+        {
+            int i = useLeftLeg ? 1 : 0;
+            framesTaken[i] += taken;
+            framesSeen[i] += Mathf.Min(seen - lastSeen, taken);
+        }
+        lastFrames = p.frames;
+        lastSeen = seen;
+        lastLeft = useLeftLeg;
     }
 
     UdpClient client;
@@ -68,7 +117,8 @@ public class CameraPoseJoints : MonoBehaviour
     volatile bool running;
     readonly object latestLock = new object();
     string latest;
-    float lastGoodTime;
+    float lastGoodTime = float.NegativeInfinity;
+    bool legFollowed; // which leg the last good angle belongs to: the other leg's angle must never be used after a switch
 
     void Awake()
     {
@@ -104,7 +154,7 @@ public class CameraPoseJoints : MonoBehaviour
     void ReadRelay()
     {
         relay = null;
-        string file = System.IO.Path.Combine(Application.persistentDataPath, "second-headset.txt");
+        string file = System.IO.Path.Combine(DataFolder.Path, "second-headset.txt");
         if (!System.IO.File.Exists(file)) return;
         if (IPAddress.TryParse(System.IO.File.ReadAllText(file).Trim(), out var address) && !IPAddress.IsLoopback(address)) relay = new IPEndPoint(address, port);
         else Debug.LogWarning($"[CameraSensor] {file} does not hold an IP address");
@@ -164,9 +214,11 @@ public class CameraPoseJoints : MonoBehaviour
         {
             return;
         }
-        if (packet == null) return;
-        float angle = useLeftLeg ? packet.left : packet.right;
-        if (angle < 0f) return; // that leg isn't seen: hold the last pose
+        if (packet == null || !text.Contains("\"left\"") || !text.Contains("\"right\"")) return; // not a reading
+        FromVideo = packet.video;
+        CameraAngle = packet.camera_angle >= 0f ? packet.camera_angle : (float?)null;
+        Tracker = packet.tracker;
+        if (packet.frames > 0) Count(packet);
 
         if (!Connected)
         {
@@ -175,7 +227,10 @@ public class CameraPoseJoints : MonoBehaviour
             if (angleCalculator) angleCalculator.smoothing = 0f;
             Debug.Log("[CameraSensor] KneeTracker connected");
         }
+        float angle = useLeftLeg ? packet.left : packet.right;
+        if (angle < 0f || float.IsNaN(angle)) return; // that leg isn't seen: hold the last pose
         lastGoodTime = Time.time;
+        legFollowed = useLeftLeg;
         LastAngle = angle;
 
         float[] leg = useLeftLeg ? packet.left_leg : packet.right_leg;

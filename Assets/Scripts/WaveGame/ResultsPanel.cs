@@ -10,8 +10,11 @@ public class StageResult
     public float bestAngle, highestClearedTarget, avgHeld;
     public int bendWaves, bendCleared, straightenWaves, straightenCleared;
     public float bestStraighten, lowestStraightenCleared;
+    public bool hasBend, hasStraight;            // measured, not just trained
+    public int bendMeasured, straightenMeasured; // waves the camera saw to the end
+    public int Measured => bendMeasured + straightenMeasured;
 
-    public float ClearedFraction => waves > 0 ? (float)cleared / waves : 0f;
+    public float ClearedFraction => Measured > 0 ? (float)cleared / Measured : 0f;
 }
 
 /// <summary>
@@ -147,7 +150,7 @@ public class ResultsPanel : MonoBehaviour
         }
 
         int waves = 0, cleared = 0, alerts = 0;
-        foreach (var r in results) { waves += r.waves; cleared += r.cleared; alerts += r.safetyAlerts; }
+        foreach (var r in results) { waves += r.Measured; cleared += r.cleared; alerts += r.safetyAlerts; }
         float fraction = waves > 0 ? (float)cleared / waves : 0f;
         if (fraction >= 0.8f) SetRating("Excellent work!", WaveHUD.Good);
         else if (fraction >= 0.5f) SetRating("Good progress", WaveHUD.Accent);
@@ -167,6 +170,7 @@ public class ResultsPanel : MonoBehaviour
     /// <summary>Plain-language comparison of the first and second leg trained.</summary>
     static string Compare(StageResult a, StageResult b)
     {
+        if (!a.hasBend || !b.hasBend) return "";
         float diff = a.bestAngle - b.bestAngle;
         if (Mathf.Abs(diff) < 2f) return $"Both legs reached a similar knee bend ({a.bestAngle:0}° / {b.bestAngle:0}°).";
         var better = diff > 0 ? a : b;
@@ -184,9 +188,9 @@ public class ResultsPanel : MonoBehaviour
                           TextAnchor.MiddleCenter, WaveHUD.Accent);
 
         // Waves cleared, with a bar.
-        DoctorPanel.Label(col, $"{r.cleared} / {r.waves}", new Vector2(0, 150f), new Vector2(width - 40f, 80f), 64,
+        DoctorPanel.Label(col, $"{r.cleared} / {r.Measured}", new Vector2(0, 150f), new Vector2(width - 40f, 80f), 64,
                           TextAnchor.MiddleCenter, Color.white);
-        DoctorPanel.Label(col, "waves cleared", new Vector2(0, 100f), new Vector2(width - 40f, 36f), 24, TextAnchor.MiddleCenter, Muted);
+        DoctorPanel.Label(col, r.Measured < r.waves ? $"waves cleared  ·  {r.waves - r.Measured} not counted (camera lost the leg)" : "waves cleared", new Vector2(0, 100f), new Vector2(width - 40f, 36f), 24, TextAnchor.MiddleCenter, Muted);
         var barBack = DoctorPanel.Child("Bar", col, new Color(1f, 1f, 1f, 0.15f));
         barBack.anchoredPosition = new Vector2(0, 62f);
         barBack.sizeDelta = new Vector2(width - 80f, 22f);
@@ -201,14 +205,14 @@ public class ResultsPanel : MonoBehaviour
         Row(col, "Score", r.score.ToString(), Color.white, ref y, width, step);
         if (r.bendWaves > 0)
         {
-            if (both) Row(col, "Bend waves cleared", $"{r.bendCleared} / {r.bendWaves}", Color.white, ref y, width, step);
-            Row(col, "Best knee bend", $"{r.bestAngle:0}°", Color.white, ref y, width, step);
+            if (both) Row(col, "Bend waves cleared", $"{r.bendCleared} / {r.bendMeasured}", Color.white, ref y, width, step);
+            Row(col, "Best knee bend", r.hasBend ? $"{r.bestAngle:0}°" : "not measured", Color.white, ref y, width, step);
             if (!both) Row(col, "Highest target reached", r.highestClearedTarget > 0f ? $"{r.highestClearedTarget:0}°" : "—", Color.white, ref y, width, step);
         }
         if (r.straightenWaves > 0)
         {
-            if (both) Row(col, "Straighten waves cleared", $"{r.straightenCleared} / {r.straightenWaves}", Color.white, ref y, width, step);
-            Row(col, "Straightest knee", $"{r.bestStraighten:0}°", Color.white, ref y, width, step);
+            if (both) Row(col, "Straighten waves cleared", $"{r.straightenCleared} / {r.straightenMeasured}", Color.white, ref y, width, step);
+            Row(col, "Straightest knee", r.hasStraight ? $"{r.bestStraighten:0}°" : "not measured", Color.white, ref y, width, step);
             if (!both) Row(col, "Straightest target reached", r.lowestStraightenCleared > 0f ? $"{r.lowestStraightenCleared:0}°" : "—", Color.white, ref y, width, step);
         }
         Row(col, "Hold accuracy", $"{r.avgHeld * 100f:0}%", Color.white, ref y, width, step);
