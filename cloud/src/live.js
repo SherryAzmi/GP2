@@ -25,16 +25,22 @@ const SPLASH = shape({ type: one('splash'), patient_id: uuid, ms: int(1, 2000), 
 export async function send(request, env, who) {
   const key = request.headers.get('X-Station-Key') || '';
   const station = key && await env.DB.prepare('SELECT id FROM stations WHERE send_hash=?').bind(await sha256(key)).first();
-  if (!station) throw new Fail(403, 'no_access', 'This computer is not a station.');
+  const oneKey = env.LEGACY === 'on'; // the first version's single spray device: one room, one fixed DEVICE_KEY, no station needed
+  if (!station && (key || !oneKey)) throw new Fail(403, 'no_access', 'This computer is not a station.');
   const m = await body(request, (v) => (v?.type === 'splash' ? SPLASH : ANGLE)(v), 1000);
   if (Math.abs(Date.now() - m.t) > 3000) throw bad('t', 'Too old, or this clock is wrong.');
+  if (!station && m.type !== 'splash') throw new Fail(403, 'no_access', 'This computer is not a station.');
   await allow(env, who, m.patient_id);
   const { patient_id: patient, ...message } = m;
   if (m.type === 'splash') {
     const s = await env.DB.prepare('SELECT doc FROM training_settings WHERE patient_id=? ORDER BY version DESC LIMIT 1').bind(patient).first();
     const allowed = !!s && JSON.parse(s.doc).spray_allowed === true;
-    await auditRow(env, who, 'splash', allowed ? 'ok' : 'no_access', patient, station.id).run();
+    await auditRow(env, who, 'splash', allowed ? 'ok' : 'no_access', patient, station?.id ?? 'clinic').run();
     if (!allowed) throw noAccess();
+    if (oneKey) {
+      const sent = await env.LIVE.get(env.LIVE.idFromName('clinic')).fetch('https://room/', { method: 'POST', body: JSON.stringify(message) });
+      if (!station) return sent;
+    }
   }
   return room(env, station.id).fetch('https://room/', { method: 'POST', body: JSON.stringify(message) });
 }

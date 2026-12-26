@@ -424,7 +424,7 @@ public static partial class Words
         ["Copied."] = "نُسخ.",
         ["Patients and sessions are kept encrypted on this computer. What waits is sent after the next sign-in."] = "المرضى والجلسات محفوظون مشفّرين على هذا الكمبيوتر. وما ينتظر يُرسل بعد الدخول القادم.",
         ["This computer is the station \"{0}\"."] = "هذا الكمبيوتر هو المحطة «{0}».",
-        ["Not a station: no live angle is sent and no spray works."] = "ليس محطة: لا تُرسل زاوية مباشرة ولا يعمل رشاش.",
+        ["Not a station: no live angle is sent. The spray goes to the single device."] = "ليس محطة: لا تُرسل زاوية مباشرة. الرش يذهب إلى الجهاز الوحيد.",
         ["A note can have 2000 characters."] = "الملاحظة حتى 2000 حرف.",
         ["Cancelled here. Its values still wait on the website: reject them there."] = "أُلغيت هنا. قيمها ما زالت تنتظر في الموقع: ارفضها هناك.",
         ["Choose between the two versions of the settings first."] = "اختر أولاً بين نسختي الإعدادات.",

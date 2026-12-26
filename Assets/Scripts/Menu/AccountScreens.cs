@@ -889,7 +889,7 @@ public partial class MainMenu
     void RefreshAccountSettings()
     {
         accountInfo.text = $"<color={CTitle}>{Moalejii.DoctorName}</color>\n" + T("Patients and sessions are kept encrypted on this computer. What waits is sent after the next sign-in.");
-        stationInfo.text = Moalejii.HasStation ? T("This computer is the station \"{0}\".", Moalejii.StationName) : T("Not a station: no live angle is sent and no spray works.");
+        stationInfo.text = Moalejii.HasStation ? T("This computer is the station \"{0}\".", Moalejii.StationName) : T("Not a station: no live angle is sent. The spray goes to the single device.");
         stationName.text = Moalejii.StationName;
     }
 }

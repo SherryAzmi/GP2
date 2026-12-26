@@ -18,6 +18,6 @@ new_sqlite_classes = ["LiveRoom"]
 
 [vars]
 # The website that knows which patients a device may use. Empty = nothing can be checked, so everything is refused.
-MOALEJII_URL = ""
+MOALEJII_URL = "https://moalejii.abdullahomaralsaifi004.workers.dev"
 # "on" keeps the first version's paths and keys working until every program is updated.
 LEGACY = "on"
