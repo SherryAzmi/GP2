@@ -94,7 +94,7 @@ public static class UIStyle
     public static Text Label(string name, Transform parent, Vector2 pos, Vector2 size, int fontSize, TextAnchor anchor,
                              Color color, FontStyle style = FontStyle.Normal, string text = "")
     {
-        var t = Rect(name, parent, pos, size).gameObject.AddComponent<Text>();
+        var t = Rect(name, parent, pos, size).gameObject.AddComponent<ShapedText>();
         t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         t.fontSize = fontSize;
         t.fontStyle = style;

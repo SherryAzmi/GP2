@@ -41,19 +41,24 @@ public class CloudSync : MonoBehaviour
         public long t; // Unix milliseconds, so a listener can ignore old messages
     }
 
+    /// <summary>Sprays asked for since the program started (also without a cloud), for tests and the log.</summary>
+    public static int SplashesAsked { get; private set; }
+
     static CloudSync instance;
     static Config config;
     static bool loaded;
     float nextLive;
 
+    /// <summary>The old way. Never used together with an account.</summary>
     public static bool Enabled
     {
         get
         {
+            if (Moalejii.Configured) return false;
             if (!loaded)
             {
                 loaded = true;
-                string path = Path.Combine(Application.persistentDataPath, "cloud.json");
+                string path = Path.Combine(DataFolder.Path, "cloud.json");
                 if (File.Exists(path)) config = JsonUtility.FromJson<Config>(File.ReadAllText(path));
             }
             return config != null && !string.IsNullOrEmpty(config.url) && !string.IsNullOrEmpty(config.key);
@@ -107,6 +112,17 @@ public class CloudSync : MonoBehaviour
     /// <summary>Live knee angle, at most 5 times a second.</summary>
     public static void SendLive(float angle, float target, float limit, string leg)
     {
+        if (Moalejii.Configured)
+        {
+            if (!Moalejii.HasStation || !SessionConfig.Active || Time.unscaledTime < Instance.nextLive) return;
+            Instance.nextLive = Time.unscaledTime + 0.25f;
+            Moalejii.Live(new Newtonsoft.Json.Linq.JObject
+            {
+                ["type"] = "angle", ["patient_id"] = SessionConfig.PatientId, ["angle"] = System.Math.Round(Mathf.Clamp(angle, 0f, 180f), 1),
+                ["target"] = target >= 0f ? System.Math.Round(target, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(), ["limit"] = limit, ["leg"] = leg,
+            });
+            return;
+        }
         if (!Enabled || Time.unscaledTime < Instance.nextLive) return;
         Instance.nextLive = Time.unscaledTime + 0.2f;
         Send(new Live { type = "angle", angle = angle, target = target, limit = limit, leg = leg });
@@ -115,7 +131,10 @@ public class CloudSync : MonoBehaviour
     /// <summary>Tells the spray device to run. The device must enforce its own maximum time.</summary>
     public static void SendSplash(int milliseconds)
     {
-        if (Enabled) Send(new Live { type = "splash", ms = milliseconds });
+        SplashesAsked++;
+        if (Moalejii.Configured)
+            Moalejii.Live(new Newtonsoft.Json.Linq.JObject { ["type"] = "splash", ["patient_id"] = SessionConfig.PatientId, ["ms"] = milliseconds });
+        else if (Enabled) Send(new Live { type = "splash", ms = milliseconds });
     }
 
     static void Send(Live message)

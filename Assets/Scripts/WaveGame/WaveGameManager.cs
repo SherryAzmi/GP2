@@ -98,10 +98,19 @@ public class WaveGameManager : MonoBehaviour
     // Session state
     bool sessionRunning;
     int score, streak, cleared, safetyAlerts;
-    float bendLevel, straightenLevel, holdSeconds, sessionMaxAngle, sessionMinAngle, heldSum, highestCleared;
+    float bendLevel, straightenLevel, holdSeconds, heldSum, highestCleared;
     float lowestStraightenCleared;
     int wavesDone, bendWaves, bendCleared, straightenWaves, straightenCleared;
+    int bendMeasured, straightenMeasured;        // waves the camera saw to the end; the others are not failures
+    bool legHasBend, legHasStraight;             // measured in this leg's own bend / straighten waves
+    float legBend, legStraight, bendSum;
+    int bendAttempts;
+    bool legRunning, waveUnseen;
+    readonly List<LegResult> legs = new List<LegResult>(); // finished legs of this session
+    OriginTally tally;
+    string sessionId, sessionStarted;
     readonly List<StageResult> results = new List<StageResult>();
+    readonly List<RepResult> reps = new List<RepResult>(); // every wave of this session, both legs
     ResultsPanel resultsPanel;
     float currentTarget = -1f;
     Movement currentMovement = Movement.Bend;  // what the wave in progress asks for
@@ -116,12 +125,15 @@ public class WaveGameManager : MonoBehaviour
     Vector3[] waveBase, waveShown;
     float waveFrontZ;
     bool waveActive;
+    bool waveOver;           // the knee passed the safety limit at any moment of this wave
+    OriginTally waveTally;   // where this wave's angles came from, from its first moment on
+    string treatedLeg;       // as it was when the session was set up
+    bool settingsFixed;      // set up or running: a change made on another device stops it
     Transform splash;
     AudioSource audioSource;
     AudioClip clearClip, splashClip, alertClip, waveClip, backwashClip, crashClip;
     ShoreWave shoreWave;
-    float sessionStartTime, peakSum;  // for the patient record: session length and average peak bend
-    int peakCount;
+    float sessionStartTime;
     SessionLogger logger;
     bool recordOpen;  // a session has started and is not yet in the patient's history
     SessionControls controls;
@@ -130,13 +142,15 @@ public class WaveGameManager : MonoBehaviour
     LiveReading Live() => new LiveReading
     {
         angle = Angle, target = currentTarget, limit = safetyCeilingAngle, alerts = safetyAlerts,
-        cameraConnected = cameraSensor && cameraSensor.Connected, cameraLost = SensorLost,
+        cameraConnected = FromCamera, cameraLost = SensorLost, leg = operatedLeg.ToString(),
         progress = $"{operatedLeg} leg  ·  waves done {wavesDone} of {wavesPerSession}",
     };
 
     VirtualLegPose OperatedLeg => operatedLeg == Leg.Left ? leftLeg : rightLeg;
     float Angle => angleSource ? angleSource.CurrentKneeAngle : 0f;
     bool SensorLost => cameraSensor && cameraSensor.TrackingLost;
+    bool AngleFresh => !cameraSensor || cameraSensor.Fresh;
+    bool FromCamera => cameraSensor && cameraSensor.IsCamera;
 
     IEnumerator Start()
     {
@@ -178,6 +192,8 @@ public class WaveGameManager : MonoBehaviour
         if (p == null) return false;
         int s = SessionConfig.Stage;
         safetyCeilingAngle = p.SafetyLimit;
+        treatedLeg = p.operatedLeg;
+        settingsFixed = true;
         float top = safetyCeilingAngle - 5f;
         patientId = p.name;
         legMode = p.IsLeftLeg ? LegMode.Left : LegMode.Right;
@@ -231,24 +247,34 @@ public class WaveGameManager : MonoBehaviour
             SaveStoppedSession();
             SessionConfig.ReturnToMenu();
         }
+        if (settingsFixed && SessionConfig.MustStop(treatedLeg, safetyCeilingAngle))
+        {
+            settingsFixed = false;
+            SessionConfig.Notice = SessionConfig.SettingsChanged;
+            StopSession();
+            return;
+        }
         if (!hud) return;
         float angle = Angle;
         hud.SetAngle(angle, currentTarget, safetyCeilingAngle, currentMovement == Movement.Straighten);
         UpdateGuideLeg(angle);
 
-        if (sessionRunning)
+        if (waveActive)
         {
-            sessionMaxAngle = Mathf.Max(sessionMaxAngle, angle);
-            sessionMinAngle = Mathf.Min(sessionMinAngle, angle);
+            waveTally.Note(FromCamera);
+            if (!AngleFresh) waveUnseen = true;
+            else if (angle > safetyCeilingAngle) waveOver = true;
         }
+        if (cameraSensor) cameraSensor.Counting = waveActive;
 
-        bool over = angle > safetyCeilingAngle;
-        if (over && !aboveCeiling)
+        // A held angle from before the camera lost the leg says nothing about the knee now.
+        bool over = !SensorLost && angle > safetyCeilingAngle;
+        if (over && !aboveCeiling && !SessionControls.Paused)
         {
             Play(alertClip);
             if (sessionRunning) safetyAlerts++;
         }
-        aboveCeiling = over;
+        if (!SessionControls.Paused) aboveCeiling = over;
         hud.SetWarning(SessionControls.Paused ? "Paused - rest your leg"
                      : over ? "Too far! Ease your knee back gently"
                      : SensorLost ? "The camera can't see your leg" : null);
@@ -292,59 +318,69 @@ public class WaveGameManager : MonoBehaviour
     {
         if (!recordOpen || !SessionConfig.Active || SessionConfig.Game != TrainingGame.Beach) return;
         recordOpen = false;
-        var extras = SessionExtrasNow();
-        int done = 0, cleared_ = 0, alerts = 0, total = 0;
-        float best = 0f;
-        void Add(Leg leg, int waves, int ok, int warnings, int points, float bend)
-        {
-            done += waves; cleared_ += ok; alerts += warnings; total += points;
-            best = Mathf.Max(best, bend);
-            if (leg == Leg.Left) extras.bestLeft = Mathf.Max(extras.bestLeft, bend);
-            else extras.bestRight = Mathf.Max(extras.bestRight, bend);
-        }
-        foreach (var r in results) Add(r.leg, r.waves, r.cleared, r.safetyAlerts, r.score, r.bestAngle);
-        if (logger != null) Add(operatedLeg, wavesDone, cleared, safetyAlerts, score, sessionMaxAngle); // leg in progress
-        AddExtension(ref extras);
-        extras.stoppedEarly = done < extras.planned;
-        extras.done = done;
-        extras.safetyAlerts = alerts;
-        PatientStore.RecordSession(SessionConfig.PatientId, TrainingGame.Beach, SessionConfig.Stage, total,
-                                   done > 0 ? (float)cleared_ / done : 0f, best, extras, out _);
+        PatientStore.RecordSession(SessionConfig.PatientId, EntryNow(), out _);
     }
 
-    /// <summary>Straightest knee of the session, taken from the operated leg when both were trained.</summary>
-    void AddExtension(ref SessionExtras extras)
+    /// <summary>The leg in progress (or just finished), with only what was really measured.</summary>
+    LegResult LegNow()
     {
-        var p = SessionConfig.Patient;
-        Leg wanted = p != null && p.IsLeftLeg ? Leg.Left : Leg.Right;
-        foreach (var r in results)
+        int bends = movement == Movement.Bend ? wavesPerSession : movement == Movement.Straighten ? 0 : (wavesPerSession + 1) / 2;
+        return new LegResult
         {
-            if (legMode == LegMode.Both && r.leg != wanted) continue;
-            extras.hasExtension = true;
-            extras.bestExtension = r.bestStraighten;
-        }
-        if (logger != null && wavesDone > 0 && (legMode != LegMode.Both || operatedLeg == wanted))
-        {
-            extras.hasExtension = true;
-            extras.bestExtension = sessionMinAngle;
-        }
+            leg = operatedLeg.ToString(), planned = wavesPerSession, done = wavesDone, measured = bendMeasured + straightenMeasured,
+            cleared = cleared, score = score, safetyAlerts = safetyAlerts,
+            bendPlanned = bends, bendMeasured = bendMeasured, bendCleared = bendCleared,
+            straightenPlanned = wavesPerSession - bends, straightenMeasured = straightenMeasured, straightenCleared = straightenCleared,
+            hasBend = legHasBend, bestBend = legBend, avgBend = bendAttempts > 0 ? bendSum / bendAttempts : 0f,
+            hasExtension = legHasStraight, bestExtension = legStraight,
+        };
     }
 
-    SessionExtras SessionExtrasNow()
+    /// <summary>The session as it stands now; also what a crash would leave behind.</summary>
+    SessionEntry EntryNow()
     {
         var c = System.Globalization.CultureInfo.InvariantCulture;
-        return new SessionExtras
+        var entry = new SessionEntry
         {
-            durationSeconds = Time.time - sessionStartTime,
-            avgAngle = peakCount > 0 ? peakSum / peakCount : 0f,
-            leg = legMode.ToString(),
-            planned = wavesPerSession * (legMode == LegMode.Both ? 2 : 1),
-            easier = IsEasierThanStage(),
+            id = sessionId, started = sessionStarted, game = nameof(TrainingGame.Beach), stage = SessionConfig.Stage,
+            origin = tally.Origin.ToString(), movement = movement.ToString(), leg = legMode.ToString(),
+            treatedLeg = treatedLeg, durationSeconds = Time.time - sessionStartTime, easier = IsEasierThanStage(),
             settings = string.Format(c, "{0}; bend {1:0}-{2:0} deg; straighten {3:0}-{4:0} deg; hold {5:0.#}-{6:0.#} s",
                                      movement, minTargetAngle, maxTargetAngle, straightenEasiestAngle,
                                      straightenHardestAngle, startHoldSeconds, maxHoldSeconds),
+            used = new Newtonsoft.Json.Linq.JObject
+            {
+                ["bend_targets"] = new Newtonsoft.Json.Linq.JArray(minTargetAngle, maxTargetAngle),
+                ["straighten_targets"] = new Newtonsoft.Json.Linq.JArray(straightenEasiestAngle, straightenHardestAngle),
+                ["hold_s"] = new Newtonsoft.Json.Linq.JArray(startHoldSeconds, maxHoldSeconds), ["rest_s"] = restSeconds,
+                ["clear_fraction"] = clearFraction, ["limit_used"] = safetyCeilingAngle,
+            }.ToString(Newtonsoft.Json.Formatting.None),
         };
+        if (cameraSensor && cameraSensor.IsCamera)
+        {
+            entry.hasCameraAngle = cameraSensor.CameraAngle.HasValue;
+            entry.cameraAngle = cameraSensor.CameraAngle ?? 0f;
+            float? seen = cameraSensor.SeenPercent(treatedLeg == "Left"); // the healthy leg must not hide a badly seen one
+            entry.hasSeen = seen.HasValue;
+            entry.seenPercent = seen ?? 0f;
+            entry.tracker = cameraSensor.Tracker;
+        }
+        entry.reps.AddRange(reps);
+        entry.legs.AddRange(legs);
+        if (legRunning) entry.legs.Add(LegNow());
+        PatientStore.Judge(entry);
+        entry.planned = wavesPerSession * (legMode == LegMode.Both ? 2 : 1);
+        entry.stoppedEarly = entry.done < entry.planned;
+        return entry;
     }
+
+    /// <summary>Said to the therapist when a stage was not passed.</summary>
+    public static string WhyNotPassed(SessionEntry e) =>
+        e.easier ? "easier settings"
+        : e.Simulated ? "simulator: practice only"
+        : e.safetyAlerts > 0 ? "safety limit passed"
+        : e.measured < e.done ? "not enough measured"
+        : $"need {Stages.PassFraction * 100f:0}%";
 
     /// <summary>True when the therapist lowered anything below the chosen stage, so it must not unlock the next one.</summary>
     bool IsEasierThanStage()
@@ -408,9 +444,13 @@ public class WaveGameManager : MonoBehaviour
         Leg[] stages = legMode == LegMode.Both ? new[] { Leg.Right, Leg.Left }
                      : new[] { legMode == LegMode.Left ? Leg.Left : Leg.Right };
         results.Clear();
+        legs.Clear();
+        reps.Clear();
+        if (cameraSensor) cameraSensor.StartCounting();
+        tally = default;
+        sessionId = System.Guid.NewGuid().ToString();
+        sessionStarted = System.DateTime.UtcNow.ToString("o");
         sessionStartTime = Time.time;
-        peakSum = 0f;
-        peakCount = 0;
         recordOpen = true;
         if (!controls) controls = SessionControls.Create(transform, StopSession);
         controls.SetVisible(true);
@@ -434,7 +474,7 @@ public class WaveGameManager : MonoBehaviour
         hud.SetInfo(legMode == LegMode.Both ? $"Both legs done  ·  Total score {TotalScore()}" : $"Score {results[0].score}");
         int totalCleared = 0, totalWaves = 0;
         float best = 0f;
-        foreach (var r in results) { totalCleared += r.cleared; totalWaves += r.waves; best = Mathf.Max(best, r.bestAngle); }
+        foreach (var r in results) { totalCleared += r.cleared; totalWaves += r.Measured; best = Mathf.Max(best, r.bestAngle); }
         var entry = new LeaderboardEntry
         {
             patient = patientId, patientId = SessionConfig.Active ? SessionConfig.PatientId : "", score = TotalScore(), cleared = totalCleared, waves = totalWaves,
@@ -450,26 +490,21 @@ public class WaveGameManager : MonoBehaviour
         var stageRow = ("Stage", "-", Color.white);
         bool unlocked = false;
         int played = SessionConfig.Stage;
+        SessionEntry saved = null;
         if (SessionConfig.Active && SessionConfig.Game == TrainingGame.Beach)
         {
-            var extras = SessionExtrasNow();
-            extras.safetyAlerts = alerts;
-            extras.done = totalWaves;
-            AddExtension(ref extras);
-            recordOpen = false;
-            foreach (var r in results)
-                if (r.leg == Leg.Left) extras.bestLeft = Mathf.Max(extras.bestLeft, r.bestAngle);
-                else extras.bestRight = Mathf.Max(extras.bestRight, r.bestAngle);
-            unlocked = PatientStore.RecordSession(SessionConfig.PatientId, TrainingGame.Beach, played, TotalScore(),
-                                                  fraction, best, extras, out bool passed);
-            stageRow = (Stages.Name(played), passed ? "PASSED" : extras.easier ? "easier settings" : $"need {Stages.PassFraction * 100f:0}%", passed ? WaveHUD.Good : WaveHUD.Accent);
+            recordOpen = settingsFixed = false;
+            var done = EntryNow();
+            unlocked = PatientStore.RecordSession(SessionConfig.PatientId, done, out bool passed);
+            saved = done;
+            stageRow = (Stages.Name(played), passed ? "PASSED" : WhyNotPassed(done), passed ? WaveHUD.Good : WaveHUD.Accent);
             if (unlocked) SessionConfig.Stage = played + 1;
             prompt = $"A: PLAY STAGE {SessionConfig.Stage}   ·   ESC: MENU";
         }
 
         controls.SetVisible(false);
         monitor.SetVisible(false);
-        hud.Popup("SESSION DONE!", $"{totalCleared} / {totalWaves} waves cleared", WaveHUD.Accent, 2.2f);
+        hud.Popup("SESSION DONE!", $"{totalCleared} / {totalWaves} measured waves cleared", WaveHUD.Accent, 2.2f);
         yield return new WaitForSeconds(2.5f);
         if (unlocked)
         {
@@ -478,6 +513,7 @@ public class WaveGameManager : MonoBehaviour
             yield return new WaitForSeconds(2.8f);
         }
 
+        if (resultsPanel && saved != null) yield return PainPanel.Ask(SessionConfig.PatientId, saved);
         if (resultsPanel)
         {
             // Therapist's results screen; its New session button brings back the setup panel.
@@ -496,7 +532,7 @@ public class WaveGameManager : MonoBehaviour
                 {
                     ("Score", TotalScore().ToString(), Color.white),
                     ("Waves cleared", $"{totalCleared} / {totalWaves}", Color.white),
-                    ("Best knee bend", $"{best:0}°", Color.white),
+                    ("Best knee bend", best > 0f ? $"{best:0}°" : "not measured", Color.white),
                     stageRow.Item2 != "-" ? stageRow : ("Leaderboard rank", rank > 0 ? $"#{rank}" : "-", WaveHUD.Accent),
                     ("Safety alerts", alerts.ToString(), alerts > 0 ? WaveHUD.Bad : WaveHUD.Good),
                 }, prompt);
@@ -545,7 +581,10 @@ public class WaveGameManager : MonoBehaviour
         score = streak = cleared = safetyAlerts = wavesDone = 0;
         bendWaves = bendCleared = straightenWaves = straightenCleared = 0;
         heldSum = highestCleared = lowestStraightenCleared = 0f;
-        sessionMaxAngle = sessionMinAngle = Angle;
+        bendMeasured = straightenMeasured = bendAttempts = 0;
+        legHasBend = legHasStraight = false;
+        legBend = legStraight = bendSum = 0f;
+        legRunning = true;
         bendLevel = straightenLevel = startTargetLevel;
         holdSeconds = startHoldSeconds;
         logger = new SessionLogger(SessionConfig.LogId(patientId), operatedLeg.ToString());
@@ -565,6 +604,7 @@ public class WaveGameManager : MonoBehaviour
         for (int i = 1; i <= wavesPerSession; i++)
         {
             yield return RunWave(i);
+            if (recordOpen && SessionConfig.Active) PatientStore.SaveDraft(SessionConfig.PatientId, EntryNow());
             if (i < wavesPerSession)
             {
                 hud.SetStatus("Relax your leg", WaveHUD.Neutral);
@@ -572,24 +612,26 @@ public class WaveGameManager : MonoBehaviour
             }
         }
 
-        sessionRunning = false;
+        sessionRunning = legRunning = false;
         currentTarget = -1f;
         logger.Dispose();
         logger = null;
 
+        legs.Add(LegNow());
         results.Add(new StageResult
         {
             leg = operatedLeg, waves = wavesDone, cleared = cleared, score = score,
-            safetyAlerts = safetyAlerts, bestAngle = sessionMaxAngle,
-            highestClearedTarget = highestCleared, avgHeld = wavesDone > 0 ? heldSum / wavesDone : 0f,
+            safetyAlerts = safetyAlerts, hasBend = legHasBend, bestAngle = legBend, hasStraight = legHasStraight,
+            highestClearedTarget = highestCleared, avgHeld = bendMeasured + straightenMeasured > 0 ? heldSum / (bendMeasured + straightenMeasured) : 0f,
             bendWaves = bendWaves, bendCleared = bendCleared, straightenWaves = straightenWaves,
-            straightenCleared = straightenCleared, bestStraighten = sessionMinAngle,
+            straightenCleared = straightenCleared, bestStraighten = legStraight,
+            bendMeasured = bendMeasured, straightenMeasured = straightenMeasured,
             lowestStraightenCleared = lowestStraightenCleared,
         });
-        hud.SetStatus($"{operatedLeg} leg finished!\nScore {score}  ·  cleared {cleared}/{wavesPerSession}", WaveHUD.Accent);
-        hud.SetInfo(straightenWaves == 0 ? $"Best knee bend: {sessionMaxAngle:0}°"
-                  : bendWaves == 0 ? $"Straightest knee: {sessionMinAngle:0}°"
-                  : $"Best knee bend: {sessionMaxAngle:0}°  ·  straightest: {sessionMinAngle:0}°");
+        hud.SetStatus($"{operatedLeg} leg finished!\nScore {score}  ·  cleared {cleared}/{bendMeasured + straightenMeasured}", WaveHUD.Accent);
+        string bendText = legHasBend ? $"Best knee bend: {legBend:0}°" : "Bend: not measured";
+        string straightText = legHasStraight ? $"Straightest knee: {legStraight:0}°" : "Straightening: not measured";
+        hud.SetInfo(straightenWaves == 0 ? bendText : bendWaves == 0 ? straightText : $"{bendText}  ·  {straightText}");
         yield return new WaitForSeconds(2f);
     }
 
@@ -615,6 +657,8 @@ public class WaveGameManager : MonoBehaviour
         hud.SetStatus($"Wave coming!\n{instruction}", WaveHUD.Accent);
         Play(waveClip);
         waveActive = true;
+        waveUnseen = waveOver = false;
+        waveTally = default;
         if (shoreWave)
         {
             // Swell rolls in, curls, crashes about two metres in front of the patient, then the swash runs up.
@@ -633,7 +677,10 @@ public class WaveGameManager : MonoBehaviour
         float lapTime = 0f;
 
         // 2. Hold: the angle must stay on target while the water sits at the feet.
-        float heldTime = 0f, minAngle = float.MaxValue, maxAngle = float.MinValue;
+        // Only this part is the attempt: the angle while resting or waiting is not what was asked for.
+        float heldTime = 0f, freshTime = 0f;
+        var attempt = new AngleMeasure();
+        bool lost = false, wentOver = false;
         for (float t = 0f; t < hold; t += Time.deltaTime)
         {
             float angle = Angle;
@@ -641,13 +688,21 @@ public class WaveGameManager : MonoBehaviour
             // Going past the safety limit never counts as holding, and neither does a frozen angle while the
             // camera has lost the leg.
             bool onTarget = straighten ? angle <= target + angleTolerance : angle >= target - angleTolerance;
-            bool holding = onTarget && !overLimit && !SensorLost;
+            bool fresh = AngleFresh;
+            bool holding = onTarget && !overLimit && fresh;
             if (holding) heldTime += Time.deltaTime;
-            minAngle = Mathf.Min(minAngle, angle);
-            maxAngle = Mathf.Max(maxAngle, angle);
+            if (SensorLost) lost = true;
+            if (Time.deltaTime > 0f)
+            {
+                tally.Note(FromCamera);
+                if (fresh) attempt.Add(angle, Time.deltaTime); else attempt.Break();
+                if (fresh) freshTime += Time.deltaTime;
+                wentOver |= fresh && overLimit;
+            }
 
             hud.SetHold(t / hold, holding);
-            if (overLimit) hud.SetStatus("Too far!\nEase back a little", WaveHUD.Bad);
+            if (lost) hud.SetStatus("The camera can't see your leg\nThis wave doesn't count", WaveHUD.Bad);
+            else if (overLimit) hud.SetStatus("Too far!\nEase back a little", WaveHUD.Bad);
             else if (holding) hud.SetStatus("Hold it!", WaveHUD.Good);
             else hud.SetStatus($"Feet in the water!\n{instruction}", WaveHUD.Bad);
             if (shoreWave) shoreWave.Hold(reachEdge, lapTime += Time.deltaTime);
@@ -657,17 +712,35 @@ public class WaveGameManager : MonoBehaviour
 
         // 3. Result, scoring and difficulty.
         float fraction = hold > 0f ? heldTime / hold : 0f;
-        if (maxAngle > float.MinValue)
-        {
-            peakSum += maxAngle; // the deepest bend reached during this wave
-            peakCount++;
-        }
-        bool waveCleared = fraction >= clearFraction;
-        // Splashed: spray the leg, only for a patient the therapist switched on (needs cloud.json).
-        if (!waveCleared && SessionConfig.Patient?.sprayAllowed == true) CloudSync.SendSplash(1000);
+        // A slow camera is not a miss: too few up-to-date angles prove nothing.
+        if (fraction < clearFraction && (!attempt.Has || freshTime < SafetyRules.MinFresh * hold)) lost = true;
+        bool waveCleared = !lost && fraction >= clearFraction;
+        wentOver |= waveOver;
+        // The spray answers a real miss only: see SafetyRules.MaySpray.
+        var patient = SessionConfig.Patient;
+        bool onTreatedLeg = patient != null && patient.operatedLeg == treatedLeg && operatedLeg.ToString() == treatedLeg;
+        AngleOrigin now = waveTally.Origin; // the whole wave, not only its last moment
+        if (SafetyRules.MaySpray(patient?.sprayAllowed == true, onTreatedLeg, now, !waveUnseen && !lost, wentOver, waveCleared))
+            CloudSync.SendSplash(1000);
         wavesDone++;
-        heldSum += fraction;
         if (straighten) straightenWaves++; else bendWaves++;
+        if (!lost)
+        {
+            heldSum += fraction;
+            if (straighten) straightenMeasured++; else bendMeasured++;
+            if (attempt.Has && straighten)
+            {
+                legStraight = legHasStraight ? Mathf.Min(legStraight, attempt.Straight) : attempt.Straight;
+                legHasStraight = true;
+            }
+            else if (attempt.Has)
+            {
+                legBend = legHasBend ? Mathf.Max(legBend, attempt.Bend) : attempt.Bend;
+                legHasBend = true;
+                bendSum += attempt.Bend;
+                bendAttempts++;
+            }
+        }
         if (waveCleared && straighten)
         {
             straightenCleared++;
@@ -679,13 +752,23 @@ public class WaveGameManager : MonoBehaviour
             highestCleared = Mathf.Max(highestCleared, target);
         }
         int points;
-        if (waveCleared)
+        if (lost)
+        {
+            // Not measured: no points, no miss, the same difficulty next time.
+            points = 0;
+            hud.SetStatus("Not counted\nThe camera lost your leg", WaveHUD.Neutral);
+            hud.Popup("NOT COUNTED", "The camera could not see your leg", WaveHUD.Neutral, 1.8f);
+        }
+        else if (waveCleared)
         {
             points = 100 + streak * 20;
             streak++;
             cleared++;
-            ChangeLevel(currentMovement, +targetLevelStep);
-            holdSeconds = Mathf.Min(maxHoldSeconds, holdSeconds + holdSecondsStep);
+            if (!wentOver) // never harder after passing the safety limit
+            {
+                ChangeLevel(currentMovement, +targetLevelStep);
+                holdSeconds = Mathf.Min(maxHoldSeconds, holdSeconds + holdSecondsStep);
+            }
             hud.SetStatus($"Wave cleared!  +{points}", WaveHUD.Good);
             hud.Popup("WAVE CLEARED!", streak >= 2 ? $"+{points}   ·   {streak} in a row!" : $"+{points}", WaveHUD.Good, 1.8f);
             Play(clearClip);
@@ -705,8 +788,24 @@ public class WaveGameManager : MonoBehaviour
         hud.SetHold(-1f);
         hud.SetInfo($"Wave {index}/{wavesPerSession}  ·  Score {score}  ·  Streak {streak}");
 
-        logger.LogWave(index, levelUsed, target, hold, minAngle, maxAngle, fraction, waveCleared,
-                       points, score, sessionMaxAngle, safetyAlerts, currentMovement.ToString());
+        logger.LogWave(index, levelUsed, target, hold, attempt.Has ? attempt.Straight : (float?)null, attempt.Has ? attempt.Bend : (float?)null,
+                       fraction, waveCleared, points, score, legHasBend ? legBend : (float?)null, safetyAlerts,
+                       currentMovement.ToString(), !lost, now.ToString());
+        reps.Add(new RepResult
+        {
+            n = reps.Count + 1, leg = operatedLeg.ToString(), movement = straighten ? "Straighten" : "Bend", target = target, held = heldTime,
+            hasBest = !lost && attempt.Has, best = !lost && attempt.Has ? (straighten ? attempt.Straight : attempt.Bend) : 0f,
+            result = lost ? "not_measured" : waveCleared ? "cleared" : "missed",
+            data = new Newtonsoft.Json.Linq.JObject
+            {
+                ["wave"] = index, ["at"] = System.DateTime.UtcNow.ToString("o"), ["target_percent"] = System.Math.Round(levelUsed, 2), ["hold_asked_s"] = System.Math.Round(hold, 2),
+                ["min_angle_in_hold"] = attempt.Has ? System.Math.Round(attempt.Straight, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(),
+                ["max_angle_in_hold"] = attempt.Has ? System.Math.Round(attempt.Bend, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(),
+                ["held_fraction"] = System.Math.Round(fraction, 2), ["points"] = points, ["total_score"] = score,
+                ["session_max_angle"] = legHasBend ? System.Math.Round(legBend, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(),
+                ["safety_alerts"] = safetyAlerts, ["source"] = now.ToString(),
+            }.ToString(Newtonsoft.Json.Formatting.None),
+        });
 
         // 4. Wave pulls back out to sea.
         currentTarget = -1f;

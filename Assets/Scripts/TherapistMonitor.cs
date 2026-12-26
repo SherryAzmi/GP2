@@ -9,6 +9,7 @@ public struct LiveReading
     public int alerts;
     public bool cameraConnected, cameraLost;
     public string progress;            // e.g. "wave 3 of 6"
+    public string leg;                 // "Left" or "Right": whose angle this is
 }
 
 /// <summary>
@@ -40,17 +41,17 @@ public class TherapistMonitor : MonoBehaviour
         CloseLog();
         string id = SessionConfig.Active ? SessionConfig.PatientId : "unknown";
         CurrentFile = $"angles_{id}_{DateTime.Now:yyyyMMdd_HHmmss}.csv";
-        string folder = System.IO.Path.Combine(Application.persistentDataPath, "Sessions");
-        System.IO.Directory.CreateDirectory(folder);
-        log = new System.IO.StreamWriter(System.IO.Path.Combine(folder, CurrentFile)) { AutoFlush = true };
-        log.WriteLine("seconds,angle_deg,target_deg,from_camera,progress");
+        log = new System.IO.StreamWriter(System.IO.Path.Combine(Recordings.Folder, CurrentFile)) { AutoFlush = true };
+        log.WriteLine("seconds,angle_deg,target_deg,from_camera,progress,leg,utc");
         logStart = Time.time;
     }
 
     void CloseLog()
     {
-        log?.Dispose();
+        if (log == null) return;
+        log.Dispose();
         log = null;
+        Recordings.Seal();
     }
 
     void Record(LiveReading r)
@@ -60,7 +61,8 @@ public class TherapistMonitor : MonoBehaviour
         // An empty angle means the camera could not see the leg: never record a held value as measured.
         log.WriteLine(string.Join(",", (Time.time - logStart).ToString("0.00", c),
             r.cameraLost ? "" : r.angle.ToString("0.0", c), r.target >= 0f ? r.target.ToString("0.0", c) : "",
-            r.cameraConnected ? "1" : "0", r.progress.Replace(',', ' ').Replace("  ·  ", " / ")));
+            r.cameraConnected ? "1" : "0", r.progress.Replace(',', ' ').Replace("  ·  ", " / "), r.leg,
+            DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", c)));
     }
 
     public static TherapistMonitor Create(Transform owner, Func<LiveReading> read, bool inWorld = false)
@@ -94,7 +96,7 @@ public class TherapistMonitor : MonoBehaviour
         var r = read();
         Record(r);
         if (!r.cameraLost && !SessionControls.Paused)
-            CloudSync.SendLive(r.angle, r.target, r.limit, r.progress);
+            CloudSync.SendLive(r.angle, r.target, r.limit, Moalejii.Configured ? r.leg : r.progress);
         Array.Copy(history, 1, history, 0, W - 1);
         history[W - 1] = r.cameraLost || SessionControls.Paused ? -1f : r.angle;
 

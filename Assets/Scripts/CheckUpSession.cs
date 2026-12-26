@@ -23,12 +23,18 @@ public class CheckUpSession : MonoBehaviour
     Transform overlay, shin, rightHand;
     Transform thighBone, hipBall, shinBone, ankleBall;
     LegFollower follower;
-    float started, highest = float.MinValue, lowest = float.MaxValue, limit = PatientRecord.DefaultSafetyLimit;
+    float started, limit = PatientRecord.DefaultSafetyLimit;
+    AngleMeasure measure = new AngleMeasure();
+    OriginTally tally;
+    bool camera;
+    readonly string sessionId = System.Guid.NewGuid().ToString();
+    readonly string startedAt = System.DateTime.UtcNow.ToString("o");
     int alerts;
     bool above, saved;
     AudioSource audioSource;
     AudioClip alertClip;
 
+    string treatedLeg; // as it was when the check-up started
     float Angle => angle ? angle.CurrentKneeAngle : 0f;
 
     IEnumerator Start()
@@ -39,6 +45,7 @@ public class CheckUpSession : MonoBehaviour
         if (p != null)
         {
             limit = p.SafetyLimit;
+            treatedLeg = p.operatedLeg;
             sensor.useLeftLeg = p.IsLeftLeg;
         }
         StartMarkerTracking();
@@ -71,9 +78,19 @@ public class CheckUpSession : MonoBehaviour
     LiveReading Read() => new LiveReading
     {
         angle = Angle, target = -1f, limit = limit, alerts = alerts,
-        cameraConnected = sensor.Connected, cameraLost = sensor.TrackingLost,
-        progress = $"AR check-up  ·  bend {(highest > -1f ? highest : 0f):0}°  ·  straightest {(lowest < 1000f ? lowest : 0f):0}°",
+        cameraConnected = sensor.IsCamera, cameraLost = sensor.TrackingLost, leg = sensor.useLeftLeg ? "Left" : "Right",
+        progress = $"AR check-up  ·  " + ResultText(),
     };
+
+    static bool WantsBend => SessionConfig.CheckUpMeasures != WaveGameManager.Movement.Straighten;
+    static bool WantsStraight => SessionConfig.CheckUpMeasures != WaveGameManager.Movement.Bend;
+
+    string ResultText()
+    {
+        string bend = WantsBend ? "bend " + (measure.Has ? $"{measure.Bend:0}°" : "-") : "";
+        string straight = WantsStraight ? "straightest " + (measure.Has ? $"{measure.Straight:0}°" : "-") : "";
+        return bend + (WantsBend && WantsStraight ? "  ·  " : "") + straight;
+    }
 
     void Update()
     {
@@ -81,9 +98,20 @@ public class CheckUpSession : MonoBehaviour
         float a = Angle;
         PlaceOverlay(a);
 
-        if (!monitor || sensor.TrackingLost || SessionControls.Paused) return;
-        highest = Mathf.Max(highest, a);
-        lowest = Mathf.Min(lowest, a);
+        if (!monitor || SessionControls.Paused) return;
+        if (sensor.IsCamera && !camera)
+        {
+            // What the simulator showed before the camera answered is not the patient: start again.
+            camera = true;
+            measure = new AngleMeasure();
+            tally = default;
+            alerts = 0;
+            sensor.StartCounting();
+        }
+        if (!sensor.Fresh) { measure.Break(); return; }
+        tally.Note(sensor.IsCamera);
+        measure.Add(a, Time.deltaTime);
+        if (SessionConfig.Patient is PatientRecord p && p.safetyLimit > 0f) limit = Mathf.Min(limit, p.SafetyLimit); // lowered on another device
         bool over = a > limit;
         if (over && !above)
         {
@@ -128,8 +156,17 @@ public class CheckUpSession : MonoBehaviour
     {
         if (saved || !monitor || !SessionConfig.Active) return;
         saved = true;
-        if (highest > float.MinValue)
-            PatientStore.RecordCheckUp(SessionConfig.PatientId, Time.time - started, highest, lowest, alerts, sensor.Connected);
+        if (!measure.Has) return;
+        PatientStore.RecordCheckUp(SessionConfig.PatientId, new SessionEntry
+        {
+            id = sessionId, started = startedAt, game = "CheckUp", origin = tally.Origin.ToString(),
+            movement = SessionConfig.CheckUpMeasures.ToString(), leg = sensor.useLeftLeg ? "Left" : "Right", treatedLeg = treatedLeg,
+            durationSeconds = Time.time - started, safetyAlerts = alerts,
+            hasBend = WantsBend, bestAngle = WantsBend ? measure.Bend : 0f,
+            hasExtension = WantsStraight, bestExtension = WantsStraight ? measure.Straight : 0f, settings = "AR check-up",
+            hasCameraAngle = sensor.IsCamera && sensor.CameraAngle.HasValue, cameraAngle = sensor.CameraAngle ?? 0f, tracker = sensor.IsCamera ? sensor.Tracker : null,
+            hasSeen = sensor.IsCamera && sensor.SeenPercent(sensor.useLeftLeg).HasValue, seenPercent = sensor.SeenPercent(sensor.useLeftLeg) ?? 0f,
+        });
     }
 
     // Image anchor: follow a QR code whose text is KNEE. Silently does nothing where QR tracking is not supported.

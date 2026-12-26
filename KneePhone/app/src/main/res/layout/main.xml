@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+    <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@color/header" android:gravity="center_vertical" android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
+        <ImageView android:layout_width="40dp" android:layout_height="40dp" android:src="@drawable/logo"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="10dp" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/brand" android:lineSpacingMultiplier="1" android:textColor="@color/text"
+                android:textSize="18sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:letterSpacing="0.16" android:text="@string/brand_latin"
+                android:textColor="@color/muted" android:textSize="11sp" />
+        </LinearLayout>
+        <Button android:id="@+id/back" style="@style/Quiet" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/back" />
+        <Button android:id="@+id/account" style="@style/Quiet" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:text="@string/account" />
+    </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line" />
+    <TextView android:id="@+id/sync" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@color/surface_2"
+        android:gravity="center" android:minHeight="28dp" android:paddingHorizontal="16dp" android:paddingVertical="4dp" android:textColor="@color/blue_deep" android:textSize="13sp" />
+
+    <ScrollView android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout android:id="@+id/page" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="12dp" />
+    </ScrollView>
+
+    <LinearLayout android:id="@+id/body" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="vertical" android:padding="12dp">
+
+        <FrameLayout android:id="@+id/camera" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:background="@drawable/card" android:clipToOutline="true">
+            <com.kneerehab.phone.PictureView android:id="@+id/picture" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:importantForAccessibility="no" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_horizontal"
+                android:orientation="vertical" android:padding="12dp">
+            <TextView android:id="@+id/alarm" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
+                android:background="@drawable/button_stop" android:gravity="center" android:padding="12dp" android:text="@string/over_limit_now"
+                android:textColor="@color/on_danger" android:textSize="20sp" android:textStyle="bold" android:visibility="gone" />
+            <TextView android:id="@+id/message" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:background="@drawable/badge" android:gravity="center" android:paddingHorizontal="14dp"
+                android:paddingVertical="6dp" android:textColor="@color/blue_deep" android:textSize="14sp" android:textStyle="bold" />
+            <Button android:id="@+id/allow_camera" style="@style/Button" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+                android:background="@drawable/button_start" android:paddingHorizontal="24dp" android:text="@string/allow_camera"
+                android:textColor="@color/on_fill" android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <Space android:id="@+id/gap" android:layout_width="10dp" android:layout_height="10dp" />
+
+        <LinearLayout android:id="@+id/panel" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@drawable/card" android:orientation="vertical" android:padding="14dp">
+            <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:layout_marginEnd="12dp" android:orientation="vertical">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="@string/bend_name" android:textColor="@color/muted" android:textSize="14sp" />
+                        <TextView android:id="@+id/who" android:textDirection="locale" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:textColor="@color/text" android:textSize="17sp" android:textStyle="bold" />
+                    </LinearLayout>
+                    <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
+                        <com.kneerehab.phone.GaugeView android:id="@+id/gauge" android:layout_width="148dp" android:layout_height="81dp"
+                            android:importantForAccessibility="no" />
+                        <TextView android:id="@+id/bend" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|center_horizontal"
+                            android:includeFontPadding="false" android:text="–" android:textColor="@color/text" android:textSize="32sp"
+                            android:textStyle="bold" />
+                    </FrameLayout>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/tiles" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:baselineAligned="false">
+                    <LinearLayout style="@style/Tile">
+                        <TextView style="@style/TileName" android:text="@string/most" />
+                        <TextView android:id="@+id/most" style="@style/TileValue" android:text="–" />
+                    </LinearLayout>
+                    <LinearLayout style="@style/Tile" android:layout_marginStart="6dp">
+                        <TextView style="@style/TileName" android:text="@string/straightest" />
+                        <TextView android:id="@+id/straightest" style="@style/TileValue" android:text="–" />
+                    </LinearLayout>
+                    <LinearLayout style="@style/Tile" android:layout_marginStart="6dp">
+                        <TextView style="@style/TileName" android:text="@string/time" />
+                        <TextView android:id="@+id/time" style="@style/TileValue" android:text="–" />
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                    android:background="@drawable/tile" android:padding="4dp">
+                    <Button android:id="@+id/bend_only" style="@style/Button" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:padding="0dp" android:text="@string/bend_only" />
+                    <Button android:id="@+id/straighten_only" style="@style/Button" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:padding="0dp" android:text="@string/straighten_only" />
+                    <Button android:id="@+id/both" style="@style/Button" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:padding="0dp" android:text="@string/both" />
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                    android:gravity="center_vertical">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="3" android:baselineAligned="false"
+                        android:background="@drawable/tile" android:padding="4dp">
+                        <Button android:id="@+id/right" style="@style/Button" android:layout_width="0dp"
+                            android:layout_height="48dp" android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="15sp" android:layout_weight="1" android:padding="0dp" android:text="@string/right" />
+                        <Button android:id="@+id/left" style="@style/Button" android:layout_width="0dp"
+                            android:layout_height="48dp" android:maxLines="1" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="15sp" android:layout_weight="1" android:padding="0dp" android:text="@string/left" />
+                    </LinearLayout>
+                    <Button android:id="@+id/angle" style="@style/Quiet" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="2" android:paddingHorizontal="8dp" android:layout_marginStart="8dp" />
+                </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+            </ScrollView>
+            <Button android:id="@+id/record" style="@style/Button" android:layout_width="match_parent" android:layout_height="52dp"
+                android:layout_marginTop="10dp" android:textSize="16sp" />
+            <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:gravity="center" android:text="@string/hint" android:textColor="@color/muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

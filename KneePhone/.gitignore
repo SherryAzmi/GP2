@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+app/src/main/assets/*.onnx
+build-output/
+# Signing keys never belong in the repository
+*.jks
+*.keystore
+*.p12
+keystore.properties

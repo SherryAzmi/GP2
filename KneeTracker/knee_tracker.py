@@ -91,6 +91,7 @@ LOST_SECONDS = 0.5
 CHECK_SECONDS = 2.0
 CAMERA_ANGLES = (90, 75, 60, 45)
 MAX_CAMERAS = 6
+TRACKER_NAME = "rtmpose-m-halpe26"
 UNITY_PORT = 5065        # CameraPoseJoints in the Unity games listens here
 FROZEN = getattr(sys, "frozen", False)
 HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))  # recordings go next to the app
@@ -227,15 +228,21 @@ class Recorder:
 class UnitySender:
     """Sends both knee angles to the Unity games on this PC. Fire and forget: nothing breaks if Unity isn't running."""
 
-    def __init__(self, port=UNITY_PORT):
+    def __init__(self, port=UNITY_PORT, video=False):
+        self.video = video  # a recorded file: Unity must not count it as a measurement of the patient
         self.address = ("127.0.0.1", port)
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    def send(self, reading):
+    def send(self, reading, tracker=None):
         """The filtered angle per knee, or -1 when the camera can't use that leg (Unity then holds the last pose).
+        With a tracker also how the camera stands, and how many pictures were taken and showed each knee: Unity takes
+        the difference between two packets, so lost packets do not matter.
         A usable leg also sends where it is in the picture, as <side>_leg: hip x, y, knee x, y, ankle x, y, each 0..1.
         The AR check-up uses those to place the bones on the leg."""
-        packet = {}
+        packet = {"video": True} if self.video else {}
+        if tracker:
+            packet.update(tracker=TRACKER_NAME, camera_angle=tracker.camera_angle, frames=tracker.frames,
+                          left_seen=tracker.seen["Left"], right_seen=tracker.seen["Right"])
         for side in SIDES:
             knee = reading["knees"][side] if reading else None
             usable = bool(knee and knee["usable"])
@@ -260,6 +267,8 @@ class Tracker:
         self.check = None                   # (leg, target, end time, samples)
         self.checks = {side: {} for side in SIDES}  # leg -> target -> (measured, spread)
         self.recorder = Recorder()
+        self.frames = 0                     # never go back, unlike the numbers on the screen (key C)
+        self.seen = {side: 0 for side in SIDES}
 
     @property
     def recording(self):
@@ -278,6 +287,7 @@ class Tracker:
 
     def update(self, now, points, scores, width, height):
         """Takes one frame's keypoints in pixels (or None). Returns everything to draw, or None if nobody is in view."""
+        self.frames += 1
         for knee in self.knees.values():
             knee.frames += 1
         reading = None
@@ -294,6 +304,7 @@ class Tracker:
                 raw = flexion(*plane[list(ids)])
                 usable = score >= MIN_SCORE
                 if usable:
+                    self.seen[side] += 1
                     self.knees[side].add(now, raw)
                     if self.check and self.check[0] == side:
                         self.check[3].append(self.knees[side].smoothed)
@@ -817,7 +828,7 @@ def run_mode(app_mode, source, args, models):
     unity = None
     if not hands:
         tracker.camera_angle = args.camera_angle
-        unity = None if args.no_unity else UnitySender(args.unity_port)
+        unity = None if args.no_unity else UnitySender(args.unity_port, video=bool(args.video))
     prefix = {"knee": "knees", "body": "body", "hands": "hands"}[app_mode]
     if args.record:
         tracker.toggle_recording(prefix, args.record)
@@ -842,7 +853,7 @@ def run_mode(app_mode, source, args, models):
         else:
             reading = tracker.update(now, *model(frame), frame.shape[1], frame.shape[0])
             if unity:
-                unity.send(reading)
+                unity.send(reading, tracker)
         if args.no_window:
             continue
         reader = source["reader"]
@@ -974,9 +985,11 @@ def self_test(path):
         expected = (reading["points"][list(ids)] / (1280, 720)).ravel()
         assert np.allclose(packet[f"{side.lower()}_leg"], expected, atol=1e-4), packet
     hidden = tracker.update(now + 0.01, *body(20, 45, hide_left=True), 1280, 720)
-    UnitySender(listener.getsockname()[1]).send(hidden)
+    UnitySender(listener.getsockname()[1]).send(hidden, tracker)
     packet = json.loads(listener.recv(1024))
     assert packet["left"] == -1 and packet["right"] > 0, packet
+    assert packet["camera_angle"] == 90 and packet["tracker"] == TRACKER_NAME, packet
+    assert (packet["frames"], packet["left_seen"], packet["right_seen"]) == (301, 300, 301), packet
     assert "left_leg" not in packet and len(packet["right_leg"]) == 6, packet
     UnitySender(listener.getsockname()[1]).send(None)
     assert json.loads(listener.recv(1024)) == {"left": -1, "right": -1}

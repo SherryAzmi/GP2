@@ -24,7 +24,7 @@ public class KickGameManager : MonoBehaviour
     [Tooltip("Knee angle that counts as a straight leg at the end of the kick")]
     public float fullExtensionAngle = 10f;
     [Tooltip("Patient holds a walker or bar: shows the support rail and allows a little more lean")]
-    public bool usesSupport;
+    public bool usesSupport = true;
 
     [Header("Session")]
     public int kicksPerSession = 10;
@@ -83,10 +83,15 @@ public class KickGameManager : MonoBehaviour
 
     // Session state
     bool sessionRunning;
-    float sessionStartTime, peakSum;  // for the patient record: session length and average wind-up bend
-    int peakCount;
+    float sessionStartTime, bendSum;  // for the patient record: session length and average wind-up bend
+    int kicksDone, kicksMeasured, bendAttempts;
+    bool hasBend, hasStraight;        // measured in the wind-ups / in kicks that really started
+    float bestBend, bestStraight;
+    OriginTally tally;
+    readonly System.Collections.Generic.List<RepResult> reps = new System.Collections.Generic.List<RepResult>();
+    string sessionId, sessionStarted;
     int score, streak, bestStreak, goals, safetyAlerts, balancePauses;
-    float windUpPercent, sessionMaxAngle;
+    float windUpPercent;
     float currentTarget = -1f;
     bool aboveCeiling, leaning;
     bool startRequested;
@@ -103,20 +108,23 @@ public class KickGameManager : MonoBehaviour
     AudioClip readyClip, kickClip, goalClip, missClip, alertClip, netClip, whistleClip, finalWhistleClip;
     KickLogger logger;
     bool recordOpen;  // a session has started and is not yet in the patient's history
+    string treatedLeg;   // as it was when the session was set up
+    bool settingsFixed;  // set up or running: a change made on another device stops it
     FootballSetupPanel panel;
-    float sessionMinExtension = float.MaxValue; // straightest knee reached in a kick
     SessionControls controls;
     TherapistMonitor monitor;
 
     LiveReading Live() => new LiveReading
     {
         angle = Angle, target = currentTarget, limit = safetyCeilingAngle, alerts = safetyAlerts,
-        cameraConnected = cameraSensor && cameraSensor.Connected, cameraLost = SensorLost,
-        progress = $"kicks done {peakCount} of {kicksPerSession}  ·  balance pauses {balancePauses}",
+        cameraConnected = FromCamera, cameraLost = SensorLost, leg = operatedLeg.ToString(),
+        progress = $"kicks done {kicksDone} of {kicksPerSession}  ·  balance pauses {balancePauses}",
     };
 
     float Angle => angleSource ? angleSource.CurrentKneeAngle : 0f;
     bool SensorLost => cameraSensor && cameraSensor.TrackingLost;
+    bool AngleFresh => !cameraSensor || cameraSensor.Fresh;
+    bool FromCamera => cameraSensor && cameraSensor.IsCamera;
 
     IEnumerator Start()
     {
@@ -151,19 +159,26 @@ public class KickGameManager : MonoBehaviour
             SaveStoppedSession();
             SessionConfig.ReturnToMenu();
         }
+        if (settingsFixed && SessionConfig.MustStop(treatedLeg, safetyCeilingAngle))
+        {
+            settingsFixed = false;
+            SessionConfig.Notice = SessionConfig.SettingsChanged;
+            StopSession();
+            return;
+        }
         if (supportRail && supportRail.activeSelf != usesSupport) supportRail.SetActive(usesSupport);
 
         float angle = Angle;
         hud.SetAngle(angle, currentTarget, safetyCeilingAngle);
-        if (sessionRunning) sessionMaxAngle = Mathf.Max(sessionMaxAngle, angle);
 
-        bool over = angle > safetyCeilingAngle;
-        if (over && !aboveCeiling)
+        // A held angle from before the camera lost the leg says nothing about the knee now.
+        bool over = !SensorLost && angle > safetyCeilingAngle;
+        if (over && !aboveCeiling && !SessionControls.Paused)
         {
             Play(alertClip);
             if (sessionRunning) safetyAlerts++;
         }
-        aboveCeiling = over;
+        if (!SessionControls.Paused) aboveCeiling = over;
 
         bool wasLeaning = leaning;
         leaning = sessionRunning && head && HeadDrift() > (usesSupport ? maxLeanWithSupport : maxLean);
@@ -211,7 +226,7 @@ public class KickGameManager : MonoBehaviour
                || maxWindUpPercent < Stages.KickMaxPercent(s) - 0.005f
                || windUpHoldSeconds < Stages.KickHoldSeconds(s) - 0.05f
                || attemptSeconds > Stages.KickAttemptSeconds(s) + 0.5f
-               || fullExtensionAngle > 10.5f || angleTolerance > 3.5f;
+               || fullExtensionAngle > p.KickStraightLeg + 0.5f || angleTolerance > 3.5f;
     }
 
     /// <summary>A session ended early (menu or quit) still goes into the history, marked as stopped.</summary>
@@ -219,31 +234,61 @@ public class KickGameManager : MonoBehaviour
     {
         if (!recordOpen || !SessionConfig.Active || SessionConfig.Game != TrainingGame.Football) return;
         recordOpen = false;
-        var extras = SessionExtrasNow();
-        extras.stoppedEarly = peakCount < kicksPerSession;
-        PatientStore.RecordSession(SessionConfig.PatientId, TrainingGame.Football, SessionConfig.Stage, score,
-                                   peakCount > 0 ? (float)goals / peakCount : 0f, sessionMaxAngle, extras, out _);
+        PatientStore.RecordSession(SessionConfig.PatientId, EntryNow(), out _);
     }
 
-    SessionExtras SessionExtrasNow() => new SessionExtras
+    string BendText => hasBend ? $"{bestBend:0}°" : "not measured";
+
+    /// <summary>The session as it stands now, with only what was really measured.</summary>
+    SessionEntry EntryNow()
     {
-        durationSeconds = Time.time - sessionStartTime,
-        avgAngle = peakCount > 0 ? peakSum / peakCount : 0f,
-        safetyAlerts = safetyAlerts,
-        balancePauses = balancePauses,
-        leg = operatedLeg.ToString(),
-        bestLeft = operatedLeg == Leg.Left ? sessionMaxAngle : 0f,
-        bestRight = operatedLeg == Leg.Right ? sessionMaxAngle : 0f,
-        planned = kicksPerSession,
-        hasExtension = sessionMinExtension >= 0f && sessionMinExtension <= 180f,
-        bestExtension = sessionMinExtension <= 180f ? sessionMinExtension : 0f,
-        easier = IsEasierThanStage(),
-        done = peakCount,
-        settings = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                                 "wind-up {0:0}-{1:0}% of {2:0} deg; hold {3:0.#} s; support {4}",
-                                 minWindUpPercent * 100f, maxWindUpPercent * 100f, comfortableMaxAngle,
-                                 windUpHoldSeconds, usesSupport ? "yes" : "no"),
-    };
+        var entry = new SessionEntry
+        {
+            id = sessionId, started = sessionStarted, game = nameof(TrainingGame.Football), stage = SessionConfig.Stage,
+            origin = tally.Origin.ToString(), movement = nameof(WaveGameManager.Movement.Alternate), leg = operatedLeg.ToString(),
+            treatedLeg = treatedLeg, durationSeconds = Time.time - sessionStartTime,
+            easier = IsEasierThanStage(), balancePauses = balancePauses, stoppedEarly = kicksDone < kicksPerSession,
+            settings = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                     "wind-up {0:0}-{1:0}% of {2:0} deg; straight leg {5:0} deg; hold {3:0.#} s; support {4}",
+                                     minWindUpPercent * 100f, maxWindUpPercent * 100f, comfortableMaxAngle,
+                                     windUpHoldSeconds, usesSupport ? "yes" : "no", fullExtensionAngle),
+            used = new Newtonsoft.Json.Linq.JObject
+            {
+                ["windup_percent"] = new Newtonsoft.Json.Linq.JArray(minWindUpPercent, maxWindUpPercent), ["straight_leg"] = fullExtensionAngle,
+                ["hold_s"] = windUpHoldSeconds, ["support"] = usesSupport, ["attempt_s"] = attemptSeconds, ["rest_s"] = restSeconds,
+                ["tolerance"] = angleTolerance, ["max_lean_m"] = usesSupport ? maxLeanWithSupport : maxLean, ["limit_used"] = safetyCeilingAngle,
+            }.ToString(Newtonsoft.Json.Formatting.None),
+        };
+        if (cameraSensor && cameraSensor.IsCamera)
+        {
+            entry.hasCameraAngle = cameraSensor.CameraAngle.HasValue;
+            entry.cameraAngle = cameraSensor.CameraAngle ?? 0f;
+            float? seen = cameraSensor.SeenPercent(treatedLeg == "Left"); // the healthy leg must not hide a badly seen one
+            entry.hasSeen = seen.HasValue;
+            entry.seenPercent = seen ?? 0f;
+            entry.tracker = cameraSensor.Tracker;
+        }
+        entry.reps.AddRange(reps);
+        entry.legs.Add(new LegResult
+        {
+            leg = operatedLeg.ToString(), planned = kicksPerSession, done = kicksDone, measured = kicksMeasured, cleared = goals,
+            score = score, safetyAlerts = safetyAlerts, hasBend = hasBend, bestBend = bestBend,
+            avgBend = bendAttempts > 0 ? bendSum / bendAttempts : 0f, hasExtension = hasStraight, bestExtension = bestStraight,
+        });
+        PatientStore.Judge(entry);
+        return entry;
+    }
+
+    /// <summary>Keeps measuring the straight leg for a moment after the kick was decided.</summary>
+    IEnumerator FinishMeasuring(AngleMeasure kick)
+    {
+        for (float t = 0f; t < 0.5f; t += Time.deltaTime)
+        {
+            yield return null;
+            if (Time.deltaTime <= 0f) continue;
+            if (AngleFresh) kick.Add(Angle, Time.deltaTime); else kick.Break();
+        }
+    }
 
     // ---------------- Session flow ----------------
 
@@ -286,12 +331,16 @@ public class KickGameManager : MonoBehaviour
         sessionRunning = true;
         sessionStartTime = Time.time;
         recordOpen = true;
-        sessionMinExtension = float.MaxValue;
-        peakSum = 0f;
-        peakCount = 0;
+        sessionId = System.Guid.NewGuid().ToString();
+        sessionStarted = System.DateTime.UtcNow.ToString("o");
+        tally = default;
+        reps.Clear();
+        if (cameraSensor) cameraSensor.StartCounting();
+        hasBend = hasStraight = false;
+        bestBend = bestStraight = bendSum = 0f;
+        kicksDone = kicksMeasured = bendAttempts = 0;
         score = streak = bestStreak = goals = safetyAlerts = balancePauses = 0;
         hud.SetScore(0, 0);
-        sessionMaxAngle = Angle;
         windUpPercent = startWindUpPercent;
         startHeadXZ = head ? Flat(head.position) : Vector3.zero;
         logger = new KickLogger(SessionConfig.LogId(patientId), operatedLeg.ToString(), usesSupport);
@@ -311,6 +360,7 @@ public class KickGameManager : MonoBehaviour
         for (int i = 1; i <= kicksPerSession; i++)
         {
             yield return RunKick(i);
+            if (recordOpen && SessionConfig.Active) PatientStore.SaveDraft(SessionConfig.PatientId, EntryNow());
             if (i < kicksPerSession)
             {
                 hud.SetStatus("Relax your leg", WaveHUD.Neutral);
@@ -323,27 +373,28 @@ public class KickGameManager : MonoBehaviour
         logger.Dispose();
         logger = null;
         Play(finalWhistleClip);
-        hud.SetStatus($"Session complete!\nScore {score}  ·  goals {goals}/{kicksPerSession}", WaveHUD.Accent);
-        hud.SetInfo($"Best knee bend this session: {sessionMaxAngle:0}°");
-        hud.Popup("FULL TIME!", $"{goals} / {kicksPerSession} goals", WaveHUD.Accent, 2.2f);
+        hud.SetStatus($"Session complete!\nScore {score}  ·  goals {goals}/{kicksMeasured}", WaveHUD.Accent);
+        hud.SetInfo($"Best knee bend this session: {BendText}");
+        hud.Popup("FULL TIME!", $"{goals} / {kicksMeasured} goals", WaveHUD.Accent, 2.2f);
         if (goals > 0) crowd?.Cheer(4f);
         yield return new WaitForSeconds(2.5f);
 
-        float fraction = (float)goals / Mathf.Max(1, kicksPerSession);
+        float fraction = (float)goals / Mathf.Max(1, kicksMeasured);
         int stars = fraction >= 0.8f ? 3 : fraction >= 0.5f ? 2 : goals > 0 ? 1 : 0;
         string rating = stars == 3 ? "Champion! Brilliant kicking" : stars == 2 ? "Great match - well played"
                       : stars == 1 ? "Good effort - keep practising" : "Every kick makes you stronger";
         // Started from the menu: save to the patient's record and maybe unlock the next stage.
         string prompt = "PRESS  A  TO  PLAY AGAIN";
         var fourthRow = ("Best streak", bestStreak.ToString(), Color.white);
+        SessionEntry saved = null;
         if (SessionConfig.Active && SessionConfig.Game == TrainingGame.Football)
         {
             int played = SessionConfig.Stage;
-            var extras = SessionExtrasNow();
-            recordOpen = false;
-            bool unlocked = PatientStore.RecordSession(SessionConfig.PatientId, TrainingGame.Football, played, score,
-                                                       fraction, sessionMaxAngle, extras, out bool passed);
-            fourthRow = (Stages.Name(played), passed ? "PASSED" : extras.easier ? "easier settings" : $"need {Stages.PassFraction * 100f:0}%", passed ? WaveHUD.Good : WaveHUD.Accent);
+            recordOpen = settingsFixed = false;
+            var done = EntryNow();
+            bool unlocked = PatientStore.RecordSession(SessionConfig.PatientId, done, out bool passed);
+            saved = done;
+            fourthRow = (Stages.Name(played), passed ? "PASSED" : WaveGameManager.WhyNotPassed(done), passed ? WaveHUD.Good : WaveHUD.Accent);
             if (unlocked)
             {
                 SessionConfig.Stage = played + 1;
@@ -357,12 +408,13 @@ public class KickGameManager : MonoBehaviour
         hud.ShowResults("FULL TIME", stars, rating, stars >= 2 ? WaveHUD.Good : WaveHUD.Accent, new[]
         {
             ("Score", score.ToString(), Color.white),
-            ("Goals", $"{goals} / {kicksPerSession}", Color.white),
+            ("Goals", kicksMeasured < kicksDone ? $"{goals} / {kicksMeasured}  ({kicksDone - kicksMeasured} not counted)" : $"{goals} / {kicksMeasured}", Color.white),
             fourthRow,
-            ("Best knee bend", $"{sessionMaxAngle:0}°", Color.white),
+            ("Best knee bend", BendText, Color.white),
             ("Balance pauses", balancePauses.ToString(), balancePauses > 0 ? WaveHUD.Accent : WaveHUD.Good),
             ("Safety alerts", safetyAlerts.ToString(), safetyAlerts > 0 ? WaveHUD.Bad : WaveHUD.Good),
         }, prompt);
+        if (panel && saved != null) yield return PainPanel.Ask(SessionConfig.PatientId, saved);
     }
 
     /// <summary>
@@ -379,6 +431,10 @@ public class KickGameManager : MonoBehaviour
         if (cameraSensor) cameraSensor.useLeftLeg = operatedLeg == Leg.Left;
         comfortableMaxAngle = p.comfortableMaxAngle;
         safetyCeilingAngle = p.SafetyLimit;
+        treatedLeg = p.operatedLeg;
+        settingsFixed = true;
+        fullExtensionAngle = p.KickStraightLeg;
+        usesSupport = !p.noSupport;
         kicksPerSession = Stages.Kicks(s);
         startWindUpPercent = Stages.KickStartPercent(s);
         minWindUpPercent = Stages.KickMinPercent(s);
@@ -392,24 +448,35 @@ public class KickGameManager : MonoBehaviour
     {
         int zone = PickTarget();
         activeTarget = zone;
-        float target = WindUpAngle();
+        SafetyRules.TryWindUp(windUpPercent, comfortableMaxAngle, safetyCeilingAngle, fullExtensionAngle, out float target);
         float percentUsed = windUpPercent;
         currentTarget = target;
         hud.SetInfo($"Kick {index}/{kicksPerSession}  ·  Score {score}  ·  Streak {streak}");
 
         // 1. Wind-up: pull the heel back to the target and hold it briefly. Losing balance pauses the clock.
-        float maxFlexion = Angle, minExtension = Angle;
+        var windUp = new AngleMeasure();
+        var kick = new AngleMeasure();
+        bool lost = false, unbalanced = false, wentOver = false, kicked = false;
+        OriginTally kickTally = default;
+        void Measure(AngleMeasure into)
+        {
+            if (Time.deltaTime <= 0f) return; // paused
+            tally.Note(FromCamera);
+            kickTally.Note(FromCamera);
+            if (AngleFresh) into.Add(Angle, Time.deltaTime); else into.Break();
+            wentOver |= AngleFresh && Angle > safetyCeilingAngle;
+        }
         float held = 0f, waited = 0f;
         bool armed = false;
         while (!armed && waited < attemptSeconds)
         {
             float angle = Angle;
-            maxFlexion = Mathf.Max(maxFlexion, angle);
-            if (leaning || SensorLost)
+            Measure(windUp);
+            if (leaning || !AngleFresh)
             {
                 held = 0f;
                 hud.SetHold(-1f);
-                hud.SetStatus(SensorLost ? "Waiting for the camera" : "Stand steady first", WaveHUD.Bad);
+                hud.SetStatus(leaning ? "Stand steady first" : "Waiting for the camera", WaveHUD.Bad);
                 yield return null;
                 continue;
             }
@@ -426,7 +493,7 @@ public class KickGameManager : MonoBehaviour
 
         // 2. Kick: straighten all the way. Timed from the moment the leg starts to straighten.
         bool fullExtension = false;
-        float peak = Angle;
+        float peak = Angle, lowest = Angle;
         if (armed)
         {
             currentTarget = -1f;
@@ -436,13 +503,21 @@ public class KickGameManager : MonoBehaviour
             crowd?.Clap(); // the crowd claps the patient through the kick
             float straightening = -1f;
             waited = 0f;
-            minExtension = Angle;
             while (waited < attemptSeconds)
             {
+                // Losing balance or the camera ends the kick at once; it is not a miss.
+                if (leaning) { unbalanced = true; break; }
+                if (SensorLost) { lost = true; break; }
+                if (!AngleFresh)
+                {
+                    kick.Break();
+                    yield return null;
+                    continue;
+                }
                 float angle = Angle;
+                Measure(kick);
                 peak = Mathf.Max(peak, angle);
-                maxFlexion = Mathf.Max(maxFlexion, angle);
-                minExtension = Mathf.Min(minExtension, angle);
+                lowest = Mathf.Min(lowest, angle);
                 if (angle <= fullExtensionAngle)
                 {
                     fullExtension = true;
@@ -453,21 +528,31 @@ public class KickGameManager : MonoBehaviour
                 waited += Time.deltaTime;
                 yield return null;
             }
+            kicked = fullExtension || straightening >= 0f;
         }
 
         // 3. Result, scoring and difficulty.
-        bool goal = armed && fullExtension;
+        bool counted = !lost && !unbalanced;
+        bool goal = counted && armed && fullExtension;
         int points;
         Vector3 aim = targets[zone].bounds.center;
         hud.SetHold(-1f);
         currentTarget = -1f;
-        if (goal)
+        // The leg stays straight for a moment after the ball has gone: that is still this kick.
+        if (kicked && counted) StartCoroutine(FinishMeasuring(kick));
+        if (!counted)
+        {
+            points = 0;
+            hud.Popup("NOT COUNTED", unbalanced ? "Get your balance first" : "The camera could not see your leg", WaveHUD.Neutral, 1.8f);
+            hud.SetStatus(unbalanced ? "Kick stopped\nStand steady first" : "Not counted\nThe camera lost your leg", WaveHUD.Neutral);
+        }
+        else if (goal)
         {
             points = 100 + streak * 20;
             streak++;
             bestStreak = Mathf.Max(bestStreak, streak);
             goals++;
-            windUpPercent = Mathf.Min(maxWindUpPercent, windUpPercent + windUpPercentStep);
+            if (!wentOver) windUpPercent = Mathf.Min(maxWindUpPercent, windUpPercent + windUpPercentStep);
             Play(kickClip);
             yield return FlyBall(aim, flightSeconds, 0.6f);
             flash[zone] = 1f;
@@ -485,7 +570,7 @@ public class KickGameManager : MonoBehaviour
             if (armed)
             {
                 // Partial kick: the ball rolls as far as the leg straightened.
-                float fraction = Mathf.Clamp01((peak - minExtension) / Mathf.Max(1f, peak - fullExtensionAngle));
+                float fraction = Mathf.Clamp01((peak - lowest) / Mathf.Max(1f, peak - fullExtensionAngle));
                 points = Mathf.RoundToInt(fraction * 40f);
                 Vector3 dir = Flat(aim - ballHome).normalized;
                 Play(kickClip);
@@ -517,24 +602,45 @@ public class KickGameManager : MonoBehaviour
         hud.SetScore(score, streak);
         activeTarget = -1;
         hud.SetInfo($"Kick {index}/{kicksPerSession}  ·  Score {score}  ·  Streak {streak}");
-        Debug.Log($"[KickGame] Kick {index}: {targets[zone].name} target {target:0}° max {maxFlexion:0}° min {minExtension:0}° " +
+        Debug.Log($"[KickGame] Kick {index}: {targets[zone].name} target {target:0}° bend {windUp.Bend:0}° straight {kick.Straight:0}° counted={counted} " +
                   $"armed={armed} full={fullExtension} goal={goal} +{points}");
 
-        sessionMinExtension = Mathf.Min(sessionMinExtension, minExtension);
-        peakSum += maxFlexion; // deepest wind-up of this kick, for the patient record
-        peakCount++;
-        logger.LogKick(index, targets[zone].name, percentUsed, target, maxFlexion, minExtension, armed, fullExtension, goal,
-                       points, score, sessionMaxAngle, safetyAlerts, balancePauses);
+        kicksDone++;
+        if (counted) kicksMeasured++;
+        if (counted && windUp.Has)
+        {
+            bestBend = hasBend ? Mathf.Max(bestBend, windUp.Bend) : windUp.Bend;
+            hasBend = true;
+            bendSum += windUp.Bend;
+            bendAttempts++;
+        }
 
         // 4. Ball back on the spot.
         yield return new WaitForSeconds(resultSeconds);
+        bool straightMeasured = counted && kicked && kick.Has;
+        if (straightMeasured)
+        {
+            bestStraight = hasStraight ? Mathf.Min(bestStraight, kick.Straight) : kick.Straight;
+            hasStraight = true;
+        }
+        logger.LogKick(index, targets[zone].name, percentUsed, target, windUp.Has ? windUp.Bend : (float?)null,
+                       straightMeasured ? kick.Straight : (float?)null, armed, fullExtension, goal, points, score,
+                       hasBend ? bestBend : (float?)null, safetyAlerts, balancePauses, counted,
+                       kickTally.Origin.ToString());
+        reps.Add(new RepResult
+        {
+            n = index, leg = operatedLeg.ToString(), movement = "Kick", target = target, held = held, hasBest = counted && windUp.Has,
+            best = counted && windUp.Has ? windUp.Bend : 0f, result = !counted ? "not_measured" : goal ? "cleared" : "missed",
+            data = new Newtonsoft.Json.Linq.JObject
+            {
+                ["at"] = System.DateTime.UtcNow.ToString("o"), ["zone"] = targets[zone].name, ["windup_percent"] = System.Math.Round(percentUsed, 2),
+                ["straightest"] = straightMeasured ? System.Math.Round(kick.Straight, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(),
+                ["windup_reached"] = armed, ["full_extension"] = fullExtension, ["points"] = points, ["total_score"] = score, ["support"] = usesSupport,
+                ["session_max_angle"] = hasBend ? System.Math.Round(bestBend, 1) : Newtonsoft.Json.Linq.JValue.CreateNull(),
+                ["safety_alerts"] = safetyAlerts, ["balance_pauses"] = balancePauses, ["source"] = kickTally.Origin.ToString(),
+            }.ToString(Newtonsoft.Json.Formatting.None),
+        });
         ball.SetPositionAndRotation(ballHome, ballHomeRotation);
-    }
-
-    float WindUpAngle()
-    {
-        float limit = Mathf.Min(comfortableMaxAngle, safetyCeilingAngle - 5f);
-        return Mathf.Clamp(windUpPercent * comfortableMaxAngle, fullExtensionAngle + 10f, limit);
     }
 
     int PickTarget()
